@@ -60,7 +60,7 @@ function fakeSite(routes, { delayMs = 0 } = {}) {
       if (!route) return { status: 404, contentType: "text/plain", body: Buffer.from("not found"), finalUrl: url.href };
       const body = route.body ?? Buffer.alloc(0);
       if (body.length > maxBytes) throw new Error("AUDIT_SIZE_LIMIT");
-      return { status: route.status ?? 200, contentType: route.type ?? "text/html", body, finalUrl: route.finalUrl ?? url.href };
+      return { status: route.status ?? 200, contentType: route.type ?? "text/html", body, finalUrl: route.finalUrl ?? url.href, redirects: route.redirects };
     } finally {
       inFlight -= 1;
     }
@@ -90,7 +90,7 @@ const routes = {
 {
   const site = fakeSite(routes);
   const one = await audit(site, `${ORIGIN}/`, 0);
-  check("with no extra pages, only the requested page is read", one.pages.length === 1 && one.coverage.mode === "single-document" && one.coverage.pagesRequested === 1 && !site.requested().some((url) => /\/(a|b\?page=2|c|d)$/.test(url)), site.requested().join(" "));
+  check("with no extra pages, only the requested page is parsed; links are checked but not crawled", one.pages.length === 1 && one.coverage.mode === "single-document" && one.coverage.pagesRequested === 1 && !one.pages.some((page) => /\/(a|b\?page=2|c|d)$/.test(page.url)) && one.resources.some((row) => row.kind === "link" && row.url === `${ORIGIN}/a`), site.requested().join(" "));
   check("its resources are measured: status, bytes, and image dimensions", one.resources.find((row) => row.url.endsWith("/home.png"))?.width === 20 && one.resources.find((row) => row.url.endsWith("/home.png")).transferredBytes === png.length && one.document.title === "Home");
 }
 {
@@ -99,12 +99,13 @@ const routes = {
   const visited = three.pages.map((page) => page.url);
   check("with two extra pages, the first two same-origin links are read, in document order", visited.join(" ") === `${ORIGIN}/ ${ORIGIN}/a ${ORIGIN}/b?page=2` && three.coverage.mode === "multi-document" && three.coverage.pagesInspected === 3, visited.join(" "));
   const requested = site.requested();
-  check("the page limit holds: the third and fourth links are never requested", !requested.includes(`${ORIGIN}/c`) && !requested.includes(`${ORIGIN}/d`));
-  check("links to another origin, to files, to mail and to the page itself are not followed", !requested.some((url) => url.startsWith("https://other.example")) && !requested.includes(`${ORIGIN}/guide.pdf`) && count(requested, `${ORIGIN}/`) === 1);
-  check("a page reached through a link is not searched for further pages", !requested.includes(`${ORIGIN}/deep`));
+  check("the page limit holds while discovered links are independently checked", !three.pages.some((page) => [`${ORIGIN}/c`, `${ORIGIN}/d`].includes(page.url)) && three.pages.length === 3);
+  check("HTTP(S) external and file links are checked, mail links are skipped, and the self-link is checked once", requested.includes("https://other.example/x") && requested.includes(`${ORIGIN}/guide.pdf`) && !requested.some((url) => url.startsWith("mailto:")) && count(requested, `${ORIGIN}/`) === 2);
+  check("a linked page is not recursively crawled beyond the requested page limit", !three.pages.some((page) => page.url === `${ORIGIN}/deep`));
   check("a stylesheet shared by all three pages is requested once", count(requested, `${ORIGIN}/shared.css`) === 1 && three.pages[1].resourcesFound === 3 && three.pages[1].resourcesRequested === 2, `${count(requested, `${ORIGIN}/shared.css`)} requests`);
   check("every resource row names the page it was found on", three.resources.find((row) => row.url.endsWith("/a.png"))?.page === `${ORIGIN}/a` && three.resources.find((row) => row.url.endsWith("/shared.css"))?.page === `${ORIGIN}/`);
   check("the report states its limits and that it is not a crawl or a browser session", three.coverage.javascriptRendered === false && three.coverage.limits.maxPages === 3 && three.coverage.limits.maxResourcesPerPage === 25 && three.coverage.limits.maxDocumentBytes === MB && three.coverage.limits.maxResourceBytes === MB && three.coverage.limits.maxTotalBytes === 24 * MB && three.coverage.limits.timeBudgetMs === 45_000 && three.coverage.limits.concurrency === 4 && /not a browser session or a crawl/.test(three.findings[0].title) && three.coverage.stoppedBy.length === 0, JSON.stringify(three.coverage.limits));
+  check("axe-core reports static accessibility violations with targets and WCAG references", three.accessibility.engine === "axe-core" && three.accessibility.mode === "static-initial-html" && three.accessibility.pagesChecked === 3 && three.accessibility.violations.some((issue) => issue.id === "image-alt" && issue.targets.includes("img") && issue.wcag.includes("wcag111")) && three.accessibility.limitations.some((note) => /JavaScript|dynamically injected/.test(note)));
   check("findings are labelled as measured or heuristic, and field data is reported as unavailable", three.findings.every((finding) => typeof finding.heuristic === "boolean") && three.findings.some((finding) => /font-display/.test(finding.title) && finding.heuristic === false) && three.pagespeed.configured === false && three.pagespeed.lab === null && three.pagespeed.field === null);
   const many = await audit(fakeSite(routes), `${ORIGIN}/`, 9).catch((error) => error);
   check("a request for more pages than the limit is cut to the limit", !(many instanceof Error) && many.pages.length <= limits.auditMaxPages && many.coverage.pagesRequested === 3, many instanceof Error ? many.message : `${many.pages.length} pages`);
@@ -113,13 +114,13 @@ const routes = {
   const site = fakeSite({
     ...routes,
     [`${ORIGIN}/`]: { body: html("Home", '<a href="/moved">moved</a><a href="/gone">gone</a><img src="/home.png">') },
-    [`${ORIGIN}/moved`]: { body: html("Elsewhere", '<img src="https://other.example/secret.png">'), finalUrl: "https://other.example/landing" },
+    [`${ORIGIN}/moved`]: { body: html("Elsewhere", '<img src="https://other.example/secret.png">'), finalUrl: "https://other.example/landing", redirects: [`${ORIGIN}/moved`] },
   });
   const result = await audit(site, `${ORIGIN}/`, 2);
-  const moved = result.resources.find((row) => row.url === "https://other.example/landing");
+  const moved = result.resources.find((row) => row.url === `${ORIGIN}/moved` && row.kind === "link");
   const gone = result.resources.find((row) => row.url === `${ORIGIN}/gone`);
-  check("a linked page that redirects to another origin is recorded and not inspected", moved?.skipped === "redirected to another origin" && result.pages.length === 1 && !site.requested().includes("https://other.example/secret.png"), JSON.stringify(moved));
-  check("a linked page that answers 404 is one row; the audit goes on", gone?.skipped === "HTTP 404" && gone.status === 404 && result.totals.requestsOk >= 2, JSON.stringify(gone));
+  check("a linked page that redirects to another origin is recorded and not inspected", moved?.status === 200 && moved.redirects?.[0] === `${ORIGIN}/moved` && result.resources.some((row) => row.kind === "document" && row.skipped === "redirected to another origin") && result.pages.length === 1 && !site.requested().includes("https://other.example/secret.png"), JSON.stringify(moved));
+  check("a linked page that answers 404 is reported with its source and HTTP status", gone?.kind === "link" && gone.page === `${ORIGIN}/` && gone.status === 404 && gone.finding === "Link returned HTTP 404." && result.totals.requestsOk >= 2, JSON.stringify(gone));
 }
 
 /* ----------------------------------------------------------------- limits */
@@ -166,7 +167,7 @@ section("limits: resources per page, bytes per resource, bytes in total, request
   const elapsed = Date.now() - started;
   const timedOut = result.resources.filter((row) => row.skipped === "overall audit time budget reached");
   check("the time budget ends the audit: remaining resources are listed as skipped, not waited for", elapsed < 2_500 && timedOut.length > 0 && result.coverage.stoppedBy.includes("time budget"), `${elapsed} ms, ${timedOut.length} skipped`);
-  check("no further page is started once the time is used up", result.pages.length === 1 && !site.requested().includes(`${ORIGIN}/next`));
+  check("no further page is parsed once the time is used up", result.pages.length === 1 && !result.pages.some((page) => page.url === `${ORIGIN}/next`));
 }
 {
   const failure = await audit(fakeSite({ [`${ORIGIN}/`]: { status: 503, body: Buffer.from("down") } }), `${ORIGIN}/`, 2).then(() => null, (error) => error);

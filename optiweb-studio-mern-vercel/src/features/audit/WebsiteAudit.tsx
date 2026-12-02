@@ -34,6 +34,7 @@ type AuditResponse = {
     height: number | null;
     skipped?: string;
     finding?: string;
+    redirects?: string[];
   }>;
   totals: {
     requestsAttempted: number;
@@ -45,6 +46,15 @@ type AuditResponse = {
     scriptBytes: number;
   };
   findings: Array<{ id: string; severity: string; title: string; evidence: string; action: string; heuristic: boolean }>;
+  accessibility: {
+    engine: "axe-core";
+    mode: "static-initial-html";
+    pagesChecked: number;
+    passes: number;
+    incomplete: number;
+    violations: Array<{ page: string; id: string; impact?: string | null; help: string; helpUrl: string; wcag: string[]; targets: string[] }>;
+    limitations: string[];
+  };
   pagespeed: { configured: boolean; lab: Record<string, { value: number | string | null; source: string; kind: string }> | null; field: Record<string, { value: number | string | null; source: string; kind: string }> | null; error?: string };
 };
 
@@ -224,6 +234,12 @@ export function WebsiteAudit() {
           </Panel>
 
           <Panel>
+            <PanelHeader title="Accessibility · axe-core" description={`Static HTML scan · ${report.accessibility.pagesChecked} page(s) checked · ${report.accessibility.passes} passing rules · ${report.accessibility.incomplete} checks need manual review`} />
+            {report.accessibility.violations.length > 0 ? <ul className="flex flex-col gap-2">{report.accessibility.violations.map((issue, index) => <li key={`${issue.page}:${issue.id}:${index}`} className="border border-line px-3 py-2.5"><div className="flex flex-wrap items-center gap-2"><StatusBadge tone={issue.impact === "critical" || issue.impact === "serious" ? "danger" : "warn"}>{issue.impact ?? "needs review"}</StatusBadge><span className="font-mono text-2xs text-muted">{issue.id}</span><a href={issue.helpUrl} target="_blank" rel="noreferrer" className="text-xs font-medium text-accent underline">{issue.help}</a></div><p className="mt-1 text-2xs text-muted">WCAG: {issue.wcag.length ? issue.wcag.join(", ") : "best practice / no WCAG tag"} · Source page: {issue.page}</p>{issue.targets.length > 0 && <p className="mt-1 break-all font-mono text-2xs text-ink-soft">Affected: {issue.targets.join(" · ")}</p>}</li>)}</ul> : <p className="text-sm text-muted">No automated axe-core violations were reported in the static content that was checked. This is not a WCAG conformance certificate.</p>}
+            <ul className="mt-3 list-disc space-y-1 pl-5 text-xs leading-relaxed text-muted">{report.accessibility.limitations.map((limitation) => <li key={limitation}>{limitation}</li>)}</ul>
+          </Panel>
+
+          <Panel>
             <PanelHeader title="Findings" />
             <ul className="flex flex-col gap-2">
               {report.findings.map((finding) => (
@@ -246,10 +262,11 @@ export function WebsiteAudit() {
             <div className="px-4 pt-4 sm:px-5">
               <PanelHeader title="Resource inventory" description="Sizes are the bytes we actually downloaded, not estimated." />
             </div>
-            <TableShell minWidth={720}>
+            <TableShell minWidth={940}>
               <thead>
                 <tr>
                   <Th>URL</Th>
+                  <Th>Found on page</Th>
                   <Th>Kind</Th>
                   <Th numeric>Status</Th>
                   <Th numeric>Bytes</Th>
@@ -257,15 +274,17 @@ export function WebsiteAudit() {
                 </tr>
               </thead>
               <tbody>
-                {report.resources.map((resource) => (
-                  <tr key={resource.url}>
+                {report.resources.map((resource, index) => (
+                  <tr key={`${resource.page}:${resource.url}:${resource.kind}:${index}`}>
                     <Td mono>
                       <span className="block max-w-[22rem] truncate" title={resource.url}>
                         {resource.url}
                       </span>
                       {resource.skipped ? <span className="block text-2xs text-danger">{resource.skipped}</span> : null}
                       {resource.finding ? <span className="block text-2xs text-muted">{resource.finding}</span> : null}
+                      {resource.redirects?.map((redirect, index) => <span key={`${redirect}:${index}`} className="block text-2xs text-warn">Redirect {index + 1}: {redirect}</span>)}
                     </Td>
+                    <Td mono><span className="block max-w-[18rem] truncate" title={resource.page}>{resource.page}</span></Td>
                     <Td mono>{resource.kind}</Td>
                     <Td numeric>{resource.status ?? "—"}</Td>
                     <Td numeric>{resource.transferredBytes != null ? formatBytes(resource.transferredBytes) : "—"}</Td>

@@ -1,6 +1,6 @@
 import { Link, useLocation } from "react-router-dom";
 import { useEffect, useState } from "react";
-import { FileStack, Gauge, Globe, ImageDown, Menu, ScanSearch, Settings2, Type, X } from "lucide-react";
+import { FileStack, Gauge, Globe, ImageDown, Menu, Settings2, Type, X } from "lucide-react";
 import { Wordmark } from "@/components/brand/ProductMark";
 import { ThemeToggle } from "@/components/ui/ThemeToggle";
 import { usePreferences } from "@/lib/preferences";
@@ -15,10 +15,9 @@ const NAV_GROUPS: Array<{
     items: [
       { href: "/app", label: "Overview", icon: Gauge, hint: "The tools, and how your files are handled" },
       { href: "/app/images", label: "Image Optimizer", icon: ImageDown, hint: "Convert and compress images" },
-      { href: "/app/documents", label: "Documents", icon: FileStack, hint: "Process PDFs and PowerPoint locally" },
+      { href: "/app/documents", label: "PDF & PowerPoint Studio", icon: FileStack, hint: "Process PDFs and PowerPoint locally" },
       { href: "/app/fonts", label: "Font Optimizer", icon: Type, hint: "Audit and patch font-display" },
-      { href: "/app/assets", label: "Asset Analyzer", icon: ScanSearch, hint: "Inspect files on this device" },
-      { href: "/app/audit", label: "Website Audit", icon: Globe, hint: "Inspect a public page and its assets" },
+      { href: "/app/audit", label: "Website Health", icon: Globe, hint: "Audit page performance, links, resources and local assets" },
     ],
   },
   {
@@ -36,7 +35,7 @@ function NavList({ onNavigate }: { onNavigate?: () => void }) {
           <p className="px-3 pb-2 text-2xs font-medium tracking-[0.14em] text-muted uppercase">{group.label}</p>
           <ul className="flex flex-col gap-0.5">
             {group.items.map((item) => {
-              const active = pathname === item.href || (item.href !== "/app" && pathname.startsWith(`${item.href}/`));
+              const active = pathname === item.href || (item.href === "/app/audit" && pathname === "/app/assets") || (item.href !== "/app" && pathname.startsWith(`${item.href}/`));
               const Icon = item.icon;
               return (
                 <li key={item.href}>

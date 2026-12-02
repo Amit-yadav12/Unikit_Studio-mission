@@ -9,8 +9,7 @@ page itself: selected files are never uploaded.
 | Image Optimizer | Re-encodes images to WebP, AVIF, JPEG or PNG, caps dimensions, reports real output sizes, builds a ZIP | Your browser (a Web Worker of the tab) |
 | PDF & PowerPoint Studio | Compresses and converts PDF and modern PPTX documents, checks real output sizes and creates local downloads | Your browser tab (memory only) |
 | Font Optimizer | Finds `@font-face` rules without `font-display`, shows the exact change, gives the patched stylesheet | Your browser |
-| Asset Analyzer | Reads format, dimensions, weight and metadata from file headers | Your browser |
-| Website Audit | Fetches a public page and reports the resources it names | The server: a browser may not read another site's pages |
+| Website Health Audit | Checks public-page performance, HTTP(S) links and named assets; runs a bounded static axe-core check; also includes local asset-file analysis | Public URL checks on the server; selected local assets in your browser |
 
 Earlier versions uploaded images to a server and stored results. Normal file
 processing now requires neither MongoDB nor blob storage. Files, names,
@@ -79,7 +78,7 @@ tab and optimize an image.
   - 24 MP decoded pixels per image, checked from the header before decoding;
   - one image processed at a time, even on multi-core devices;
   - 500 KB of CSS per input, measured as UTF-8 bytes;
-  - 5 files per Asset Analyzer batch;
+  - 5 files per local asset-analysis batch;
   - 50 MB per generated ZIP, with a separate browser-memory budget.
 - **ZIPs** are created by a disposable worker with actual progress. Every entry
   is reopened and checked against its source with SHA-256 before download.
@@ -99,9 +98,11 @@ What the conversion does to a file, so there are no surprises:
 
 ## PDF & PowerPoint Studio
 
-The Documents section processes one PDF or `.pptx` at a time in browser memory. Individual document inputs are capped at 15 MB. It does not support legacy `.ppt`, encrypted PDFs, macro-enabled PowerPoint packages, split/ZIP64 PPTX archives, or password-protected content. The documents code has separate archive, entry-count, expanded-size, media-size, page-count, slide-count and pixel limits: 4,000 ZIP entries; 32 MB per expanded entry; 128 MB expanded total; 96 MB expanded media; 200:1 maximum expansion for entries larger than 1 MB; and 50 MB maximum generated archives. Raster work is capped at 12 MP per rendered page and 100 MP total. These limits do not change the Image Optimizer's independent 50 MB ZIP limit.
+The PDF & PowerPoint Studio processes documents in browser memory. PDF and PPTX inputs are capped at 15 MB each. PDF merge accepts 2–10 PDFs with a 50 MB combined input ceiling; operations are sequential and generated PDFs/ZIPs are capped at 50 MB. Page operations support up to 200 pages per PDF; split produces 2–20 ranges that must cover every source page exactly once. It does not support legacy `.ppt`, encrypted/password-protected PDFs, macro-enabled PowerPoint packages, split/ZIP64 PPTX archives, or unsupported PDF encryption. PPTX has separate archive, entry-count, expanded-size, media-size and slide-count limits: 4,000 ZIP entries; 32 MB per expanded entry; 128 MB expanded total; 96 MB expanded media; 200:1 maximum expansion for entries larger than 1 MB; and 120 slides. PDF render-based operations (balanced/smaller compression, PDF-to-images, and PDF-to-PowerPoint) are limited to 80 pages; page management and lossless operations allow up to 200 pages. Raster work is capped at 12 MP per rendered page and 100 MP total. These limits do not change the Image Optimizer's independent 50 MB ZIP limit.
 
 - **PDF compression:** Balanced mode is selected by default. Maximum-quality/lossless mode rewrites the PDF structure without rasterizing; balanced mode retries at progressively lower raster resolution/JPEG quality only when needed to create a smaller file; smaller-file mode starts more aggressively. Raster modes can remove searchable text, vectors, form fields, accessibility structure and metadata. Outputs larger than the source are never presented as savings, and the original is retained when safe reduction fails.
+- **Merge PDFs:** Combines 2–10 validated PDFs in the chosen order, up to 15 MB each and 50 MB total, with no more than 200 resulting pages. Digitally signed inputs are refused.
+- **Manage PDF pages:** Reorders/extracts a chosen page sequence, rotates selected pages, deletes selected pages, or splits the complete document into up to 20 ordered page ranges in a local ZIP. Page content stays vector/text; copied pages can lose document-level bookmarks, scripts, signatures and some form relationships. Signed PDFs are refused.
 - **PDF pages to images:** Renders each page in order as PNG or JPEG and downloads the set as a local ZIP. The browser enforces a page/pixel cap.
 - **Images to PDF:** Combines 1–20 signature-checked PNG/JPEG images, with a 15 MB aggregate input limit, 24 MP per image and 80 MP total, into a PDF.
 - **PDF to PowerPoint:** Each PDF page becomes a full-slide raster image. This is explicitly a visual deck, not editable text or PowerPoint objects.
@@ -110,7 +111,14 @@ The Documents section processes one PDF or `.pptx` at a time in browser memory. 
 
 Input signatures, file extensions and MIME types are cross-checked. PPTX ZIP central/local metadata, entry paths, duplicates, CRCs, XML parts and internal relationships are checked before use. XML entities/DOCTYPEs, path traversal, symbolic links, encrypted/split/ZIP64 packages and excessive archive expansion are refused. Macros are never executed. Rendering uses explicit page, slide and pixel budgets; workers, renderer resources, temporary buffers and download object URLs are cleaned up. Outputs and file names are never sent to an API, placed in browser storage, or retained as history.
 
-The `documents` suite exercises document limits and signatures, package/relationship checks, macro/path rejection and generated visual-slide package structure. The real-browser `release` suite additionally processes a two-page PDF through all PDF and PowerPoint operations, checks output page/slide counts, ZIP contents and signatures, exercises editable text slides and image-free retention, and confirms malformed or oversized inputs get a visible reason. These fixtures establish that the workflows run, but do not replace review of representative real-world PDFs and PPTX files across Chrome, Edge and Firefox.
+The `documents` suite verifies merge ordering, page extraction/reordering, rotation, deletion, split ZIP integrity, size/range errors, signatures and generated visual-slide structure. Browser release tests remain necessary to verify real downloads, canvas rendering and slide visuals across browsers; fixtures do not establish universal compatibility.
+
+## Website Health Audit
+
+The Website Health workspace combines the former Website Audit and local Asset Analyzer. The public-URL view checks bounded initial HTML, HTTP(S) links and named assets with redirect revalidation, SSRF protections, byte/time limits and bounded concurrency. Same-origin HTML pages are only parsed up to the selected 1–3 page limit; links themselves can be checked without crawling their contents. It is a static server fetch, not a JavaScript-rendered browser session. PageSpeed lab/field metrics only appear when the optional server-only API key is configured.
+
+axe-core runs against the bounded static initial HTML in an isolated JSDOM with scripts and remote subresource loading disabled. The report includes rule, impact, affected selectors and WCAG tags where axe supplies them. This does not evaluate JavaScript-injected UI, actual loaded CSS/contrast, keyboard/focus behavior or screen-reader output. Manual accessibility review remains necessary; no automated report certifies conformance. The local asset-analysis tab reads selected image headers and CSS in the browser, keeps the existing 5-file batch limit, and can hand image files to the optimizer in tab memory.
+
 
 ## Run it locally
 
@@ -144,7 +152,7 @@ npm test -- unit api     # only the named suites
 | unit | `npm run test:unit` | Image header parser against real files, checks before decoding, planner, CSS and asset analysis, settings |
 | pipeline | `npm run test:pipeline` | The steps of the image pipeline and the engine's scheduling, cancelling and fallback |
 | ui | `npm run test:ui` | The result model: sizes, savings, kept originals, totals |
-| documents | `npm run test:documents` | Document size/signature checks, archive expansion guards, OOXML validation and generated visual slides |
+| documents | `npm run test:documents` | PDF merge, page extraction/reordering, rotate/delete/split, signed-file refusal and mounted Studio UI/download flows; lossless PPTX rewrite, package size/signature checks, archive expansion guards, OOXML validation and generated visual slides |
 | dom | `npm run test:dom` | The Image Optimizer screen in a simulated DOM, including ZIP size and memory caps |
 | audit | `npm run test:audit` | The website audit and its limits against a made-up site, with no network |
 | api | `npm run test:api` | The HTTP contract: what is answered, what is refused, no cookies, no upload |

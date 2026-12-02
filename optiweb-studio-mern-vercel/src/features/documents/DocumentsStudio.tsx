@@ -1,9 +1,9 @@
 import { useRef, useState } from "react";
-import { Archive, ArrowDownToLine, ArrowLeftRight, Check, FileImage, FileOutput, FileText, Images, LoaderCircle, LockKeyhole, ShieldCheck, Sparkles, X } from "lucide-react";
+import { Archive, ArrowDownToLine, ArrowLeftRight, Check, FileImage, FileOutput, FileStack, FileText, Images, LoaderCircle, LockKeyhole, ShieldCheck, Sparkles, X } from "lucide-react";
 import { Panel, PanelHeader } from "@/components/ui/Layout";
 import { StatusBadge } from "@/components/ui/Feedback";
 import { formatBytes, formatSavingsPercent } from "@/lib/format";
-import { MAX_DOCUMENT_BYTES, MAX_IMAGE_INPUTS } from "./documentLimits";
+import { MAX_DOCUMENT_BYTES, MAX_IMAGE_INPUTS, MAX_PDF_MERGE_FILES, MAX_PDF_MERGE_INPUT_BYTES } from "./documentLimits";
 import type { DocumentCompressionMode, DocumentOperation, DocumentResult, PowerPointPdfMode } from "./documentLimits";
 import { assertDocumentSize } from "./documentValidation";
 
@@ -11,6 +11,8 @@ type Operation = { id: DocumentOperation; title: string; detail: string; accepts
 
 const OPERATIONS: Operation[] = [
   { id: "compress-pdf", title: "Compress PDF", detail: "Lossless rewrite or balanced, raster-based reduction.", accepts: ".pdf,application/pdf", icon: FileText },
+  { id: "merge-pdf", title: "Merge PDFs", detail: "Combine multiple PDFs in the order you select.", accepts: ".pdf,application/pdf", icon: FileStack, multi: true },
+  { id: "manage-pdf-pages", title: "Manage PDF pages", detail: "Reorder, extract, rotate, remove or split pages without rasterizing them.", accepts: ".pdf,application/pdf", icon: FileText },
   { id: "pdf-to-images", title: "PDF to images", detail: "Export each page as a PNG or JPEG, in order.", accepts: ".pdf,application/pdf", icon: FileImage },
   { id: "images-to-pdf", title: "Images to PDF", detail: "Combine PNG and JPEG images into one PDF.", accepts: ".png,.jpg,.jpeg,image/png,image/jpeg", icon: Images, multi: true },
   { id: "pdf-to-pptx", title: "PDF to PowerPoint", detail: "One full-page image per slide; not editable text.", accepts: ".pdf,application/pdf", icon: FileOutput },
@@ -40,6 +42,10 @@ export function DocumentsStudio() {
   const [operation, setOperation] = useState<DocumentOperation>("compress-pdf");
   const [file, setFile] = useState<File | null>(null);
   const [images, setImages] = useState<File[]>([]);
+  const [pdfFiles, setPdfFiles] = useState<File[]>([]);
+  const [pageAction, setPageAction] = useState<"reorder-extract" | "rotate" | "delete" | "split">("reorder-extract");
+  const [pageSelection, setPageSelection] = useState("1");
+  const [rotationDegrees, setRotationDegrees] = useState<90 | 180 | 270>(90);
   const [pdfMode, setPdfMode] = useState<DocumentCompressionMode>("balanced");
   const [pptxMode, setPptxMode] = useState<DocumentCompressionMode>("balanced");
   const [pptxPdfMode, setPptxPdfMode] = useState<PowerPointPdfMode>("balanced");
@@ -50,7 +56,7 @@ export function DocumentsStudio() {
   const [result, setResult] = useState<DocumentResult | null>(null);
   const inputRef = useRef<HTMLInputElement>(null);
   const current = OPERATIONS.find((item) => item.id === operation)!;
-  const chosenFiles = operation === "images-to-pdf" ? images : file ? [file] : [];
+  const chosenFiles = operation === "images-to-pdf" ? images : operation === "merge-pdf" ? pdfFiles : file ? [file] : [];
   const inputBytes = chosenFiles.reduce((total, entry) => total + entry.size, 0);
 
   function changeOperation(next: DocumentOperation) {
@@ -58,6 +64,7 @@ export function DocumentsStudio() {
     setOperation(next);
     setFile(null);
     setImages([]);
+    setPdfFiles([]);
     setError("");
     setResult(null);
     if (inputRef.current) inputRef.current.value = "";
@@ -68,7 +75,14 @@ export function DocumentsStudio() {
     if (!list?.length) return;
     try {
       const selected = Array.from(list);
-      if (operation === "images-to-pdf") {
+      if (operation === "merge-pdf") {
+        if (selected.length < 2 || selected.length > MAX_PDF_MERGE_FILES) throw new Error(`Choose 2–${MAX_PDF_MERGE_FILES} PDFs to merge.`);
+        selected.forEach(assertDocumentSize);
+        if (selected.some((item) => !/\.pdf$/i.test(item.name))) throw new Error("All selected files must be PDFs.");
+        const total = selected.reduce((sum, item) => sum + item.size, 0);
+        if (total > MAX_PDF_MERGE_INPUT_BYTES) throw new Error("Merged PDF inputs are limited to 50 MB total.");
+        setPdfFiles(selected); setFile(null); setImages([]);
+      } else if (operation === "images-to-pdf") {
         if (selected.length > MAX_IMAGE_INPUTS) throw new Error(`Choose no more than ${MAX_IMAGE_INPUTS} images at once.`);
         const total = selected.reduce((sum, item) => sum + item.size, 0);
         if (total > MAX_DOCUMENT_BYTES) throw new Error("Image-to-PDF inputs are limited to 15 MB total.");
@@ -76,11 +90,11 @@ export function DocumentsStudio() {
       } else {
         if (selected.length !== 1) throw new Error("Choose one document at a time.");
         assertDocumentSize(selected[0]);
-        setFile(selected[0]); setImages([]);
+        setFile(selected[0]); setImages([]); setPdfFiles([]);
       }
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : "Could not use this selection.");
-      setFile(null); setImages([]);
+      setFile(null); setImages([]); setPdfFiles([]);
     }
   }
 
@@ -92,11 +106,17 @@ export function DocumentsStudio() {
     };
     try {
       let outcome: DocumentResult;
-      if (operation === "compress-pptx" || operation === "pptx-to-pdf") {
+      if (operation === "compress-pptx") {
+        const processors = await import("./pptxCompress");
+        outcome = await processors.compressPptx(file!, pptxMode, onProgress);
+      } else if (operation === "pptx-to-pdf") {
         const processors = await import("./pptxProcessors");
-        outcome = operation === "compress-pptx"
-          ? await processors.compressPptx(file!, pptxMode, onProgress)
-          : await processors.pptxToPdf(file!, pptxPdfMode, onProgress);
+        outcome = await processors.pptxToPdf(file!, pptxPdfMode, onProgress);
+      } else if (operation === "merge-pdf" || operation === "manage-pdf-pages") {
+        const processors = await import("./pdfPageProcessors");
+        outcome = operation === "merge-pdf"
+          ? await processors.mergePdfs(pdfFiles, onProgress)
+          : await processors.editPdfPages(file!, pageAction, pageSelection, rotationDegrees, onProgress);
       } else {
         const processors = await import("./pdfProcessors");
         if (operation === "compress-pdf") outcome = await processors.compressPdf(file!, pdfMode, onProgress);
@@ -147,15 +167,16 @@ export function DocumentsStudio() {
 
       <div className="grid gap-5 lg:grid-cols-[minmax(0,1.35fr)_minmax(270px,0.65fr)]">
         <Panel>
-          <PanelHeader title={current.title} description={current.multi ? "Choose up to 20 supported images, 15 MB total." : "One PDF or .pptx at a time, up to 15 MB."} />
+          <PanelHeader title={current.title} description={operation === "merge-pdf" ? `Choose 2–${MAX_PDF_MERGE_FILES} PDFs, up to 15 MB each and 50 MB total.` : operation === "images-to-pdf" ? "Choose up to 20 supported images, 15 MB total." : "One PDF or .pptx at a time, up to 15 MB."} />
           <label htmlFor="documents-file" className={`flex min-h-36 cursor-pointer flex-col items-center justify-center border border-dashed px-5 py-6 text-center transition-colors ${chosenFiles.length ? "border-accent-border bg-accent-soft/30" : "border-line-strong bg-surface-sunken/30 hover:border-accent-border hover:bg-accent-soft/20"}`}>
             <span className="grid size-10 place-items-center border border-line bg-surface text-accent"><current.icon className="size-5" aria-hidden /></span>
-            <span className="mt-3 text-sm font-semibold text-ink">{chosenFiles.length ? `${chosenFiles.length} file${chosenFiles.length > 1 ? "s" : ""} selected` : current.multi ? "Choose PNG or JPEG images" : "Choose a document"}</span>
-            <span className="mt-1 max-w-md text-xs text-muted">{chosenFiles.length ? chosenFiles.map((item) => item.name).join(" · ") : `Accepted: ${current.accepts.split(",").filter((part) => part.startsWith(".")).join(", ")}. Maximum 15 MB.`}</span>
-            <input ref={inputRef} id="documents-file" type="file" className="sr-only" accept={current.accepts} multiple={current.multi} onChange={(event) => selectFiles(event.currentTarget.files)} disabled={working} aria-label={current.multi ? "Choose images" : "Choose one document"} />
+            <span className="mt-3 text-sm font-semibold text-ink">{chosenFiles.length ? `${chosenFiles.length} file${chosenFiles.length > 1 ? "s" : ""} selected` : operation === "merge-pdf" ? "Choose PDFs to merge" : current.multi ? "Choose PNG or JPEG images" : "Choose a document"}</span>
+            <span className="mt-1 max-w-md text-xs text-muted">{chosenFiles.length ? chosenFiles.map((item) => item.name).join(" · ") : `Accepted: ${current.accepts.split(",").filter((part) => part.startsWith(".")).join(", ")}. ${operation === "merge-pdf" ? "2–10 files, 50 MB total." : "Maximum 15 MB."}`}</span>
+            <input ref={inputRef} id="documents-file" type="file" className="sr-only" accept={current.accepts} multiple={current.multi} onChange={(event) => selectFiles(event.currentTarget.files)} disabled={working} aria-label={operation === "merge-pdf" ? "Choose PDFs to merge" : current.multi ? "Choose images" : "Choose one document"} />
           </label>
-          {chosenFiles.length > 0 && <div className="mt-3 flex items-center justify-between gap-3 text-xs text-muted"><span>{current.multi ? `${images.length} images · ${formatBytes(inputBytes)} total` : chosenFiles[0].name}</span><button type="button" onClick={() => { setFile(null); setImages([]); setResult(null); if (inputRef.current) inputRef.current.value = ""; }} className="inline-flex items-center gap-1 text-ink-soft hover:text-danger" disabled={working}><X className="size-3.5" aria-hidden />Remove</button></div>}
+          {chosenFiles.length > 0 && <div className="mt-3 flex items-center justify-between gap-3 text-xs text-muted"><span>{operation === "merge-pdf" ? `${pdfFiles.length} PDFs · ${formatBytes(inputBytes)} total` : current.multi ? `${images.length} images · ${formatBytes(inputBytes)} total` : chosenFiles[0].name}</span><button type="button" onClick={() => { setFile(null); setImages([]); setPdfFiles([]); setResult(null); if (inputRef.current) inputRef.current.value = ""; }} className="inline-flex items-center gap-1 text-ink-soft hover:text-danger" disabled={working}><X className="size-3.5" aria-hidden />Remove</button></div>}
 
+          {operation === "manage-pdf-pages" && <fieldset className="mt-4 border border-line p-3"><legend className="px-1 text-xs font-medium text-ink">Page operation</legend><div className="grid gap-3 sm:grid-cols-2"><label className="flex flex-col gap-1 text-xs font-medium text-ink" htmlFor="pdf-page-action">Action<select id="pdf-page-action" value={pageAction} onChange={(event) => setPageAction(event.target.value as typeof pageAction)} className="h-9 border border-line-strong bg-surface px-2 text-sm font-normal"><option value="reorder-extract">Reorder / extract selected pages</option><option value="rotate">Rotate selected pages clockwise</option><option value="delete">Delete selected pages</option><option value="split">Split into multiple PDFs</option></select></label>{pageAction === "rotate" && <label className="flex flex-col gap-1 text-xs font-medium text-ink" htmlFor="pdf-page-rotation">Rotation<select id="pdf-page-rotation" value={rotationDegrees} onChange={(event) => setRotationDegrees(Number(event.target.value) as 90 | 180 | 270)} className="h-9 border border-line-strong bg-surface px-2 text-sm font-normal"><option value={90}>90°</option><option value={180}>180°</option><option value={270}>270°</option></select></label>}<label className="flex flex-col gap-1 text-xs font-medium text-ink sm:col-span-2" htmlFor="pdf-page-selection">Pages (1-based)<input id="pdf-page-selection" value={pageSelection} onChange={(event) => setPageSelection(event.target.value)} placeholder={pageAction === "split" ? "1-3;4-6" : "1,3-5"} className="h-9 border border-line-strong bg-surface px-2 font-mono text-sm font-normal"/><span className="font-normal text-muted">{pageAction === "reorder-extract" ? "Output follows this exact order; omit pages to extract a subset." : pageAction === "delete" ? "These pages are removed. At least one page must remain." : pageAction === "rotate" ? "Selected pages rotate clockwise; other pages remain unchanged." : "Separate output ranges with semicolons. Ranges must cover every page exactly once; each part downloads together in a verified ZIP."}</span></label></div></fieldset>}
           {operation === "compress-pdf" && <fieldset className="mt-4"><legend className="mb-2 text-xs font-medium text-ink">Compression approach</legend><div className="grid gap-2 sm:grid-cols-3">
             <label className={`flex cursor-pointer gap-2 border p-3 ${pdfMode === "lossless" ? "border-accent-border bg-accent-soft/30" : "border-line bg-surface"}`}><input type="radio" name="pdf-compression" checked={pdfMode === "lossless"} onChange={() => setPdfMode("lossless")} /><span><span className="block text-xs font-semibold text-ink">Maximum quality · lossless</span><span className="mt-1 block text-2xs leading-relaxed text-muted">Keeps page content; may not reduce a compact file.</span></span></label>
             <label className={`flex cursor-pointer gap-2 border p-3 ${pdfMode === "balanced" ? "border-accent-border bg-accent-soft/30" : "border-line bg-surface"}`}><input type="radio" name="pdf-compression" checked={pdfMode === "balanced"} onChange={() => setPdfMode("balanced")} /><span><span className="block text-xs font-semibold text-ink">Balanced · recommended</span><span className="mt-1 block text-2xs leading-relaxed text-muted">Tries high quality first, then steps down only if needed. Rasterizes pages; text/forms are not preserved.</span></span></label>

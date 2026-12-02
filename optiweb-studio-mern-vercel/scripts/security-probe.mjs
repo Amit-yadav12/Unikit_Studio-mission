@@ -132,9 +132,9 @@ section(`server code (${serverFiles.length} files): nothing that could receive o
   const routes = [...app.matchAll(/app\.(get|post|put|patch|delete)\(\s*(["'`/])([^"'`,)]*)/g)].map((match) => `${match[1].toUpperCase()} ${match[2] === "/" ? "(any path)" : match[3]}`);
   check("the routes are: two health checks, the audit, and the pages", routes.join("; ") === "GET /api/health; GET /api/v1/health; POST /api/v1/audits; GET (any path)", routes.join("; "));
   const imports = new Set([...serverCode.values()].flatMap((text) => [...text.matchAll(/from\s+"([^"]+)"/g)].map((match) => match[1])).filter((name) => !name.startsWith(".") && !name.startsWith("@/")));
-  const allowed = new Set(["express", "zod", "serverless-http", "dotenv/config", "node-html-parser", "node:path", "node:crypto", "node:dns/promises", "node:net", "node:http", "node:https"]);
+  const allowed = new Set(["express", "zod", "serverless-http", "dotenv/config", "node-html-parser", "axe-core", "jsdom", "node:path", "node:crypto", "node:dns/promises", "node:net", "node:http", "node:https"]);
   const extra = [...imports].filter((name) => !allowed.has(name));
-  check("the server imports only its web framework, a validator, an HTML parser and Node's network modules", extra.length === 0, `not on the list: ${extra.join(", ")}`);
+  check("the server imports only its web framework, validators/parsers, static axe DOM tools and Node's network modules", extra.length === 0, `not on the list: ${extra.join(", ")}`);
   const variables = new Set([...serverCode.values()].flatMap((text) => [...text.matchAll(/process\.env\.([A-Z0-9_]+)/g)].map((match) => match[1])));
   const settings = new Set([...serverCode.values()].flatMap((text) => [...text.matchAll(/setting\("([A-Z0-9_]+)"\)/g)].map((match) => match[1])));
   check("the server reads four environment variables by name: PAGESPEED_API_KEY, PORT, NODE_ENV, NETLIFY", [...variables].sort().join() === "NETLIFY,NODE_ENV,PAGESPEED_API_KEY,PORT", [...variables].sort().join());
@@ -159,7 +159,7 @@ section("dependencies: nothing that stores, uploads or decodes on a server");
   check(`neither does anything in the lockfile (${installed.length} packages)`, installed.length > 100 && installed.filter((name) => banned.test(name)).length === 0, [...new Set(installed.filter((name) => banned.test(name)))].join(", "));
   check("the lockfile is for this package", lock.name === manifest.name && lock.packages[""].version === manifest.version && manifest.name === "unikit-studio");
   const runtime = Object.keys(manifest.dependencies ?? {}).sort();
-  check("runtime dependencies are the ones the app uses, and no more", runtime.join() === "@aiden0z/pptx-renderer,@fontsource-variable/inter,@fontsource/jetbrains-mono,@jsquash/avif,@jsquash/webp,dotenv,express,html2canvas,jszip,lucide-react,node-html-parser,pdf-lib,pdfjs-dist,postcss,react,react-dom,react-router-dom,serverless-http,zod", runtime.join());
+  check("runtime dependencies are the ones the app uses, and no more", runtime.join() === "@aiden0z/pptx-renderer,@fontsource-variable/inter,@fontsource/jetbrains-mono,@jsquash/avif,@jsquash/webp,axe-core,dotenv,express,html2canvas,jsdom,jszip,lucide-react,node-html-parser,pdf-lib,pdfjs-dist,postcss,react,react-dom,react-router-dom,serverless-http,zod", runtime.join());
   const scripts = Object.keys(manifest.scripts);
   check("no script refers to a file that does not exist", scripts.every((name) => [...manifest.scripts[name].matchAll(/scripts\/[\w./-]+\.mjs|src\/[\w./-]+\.ts/g)].every((match) => existsSync(path.join(appDir, match[0])))), scripts.filter((name) => ![...manifest.scripts[name].matchAll(/scripts\/[\w./-]+\.mjs|src\/[\w./-]+\.ts/g)].every((match) => existsSync(path.join(appDir, match[0])))).join(", "));
 }

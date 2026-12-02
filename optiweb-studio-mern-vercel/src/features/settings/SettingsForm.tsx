@@ -152,7 +152,7 @@ export function SettingsForm() {
       </Panel>
 
       <Panel labelledBy="analysis-defaults">
-        <PanelHeader id="analysis-defaults" title="Analysis defaults" description="Used by the Font Optimizer and the Asset Analyzer." />
+        <PanelHeader id="analysis-defaults" title="Analysis defaults" description="Used by the Font Optimizer and Website Health local asset analysis." />
         <div className="grid gap-5 md:grid-cols-2">
           <Field label="font-display policy" htmlFor="pref-policy" hint="The value the Font Optimizer proposes for rules that have none.">
             <Select id="pref-policy" value={form.fontDisplayPolicy} onChange={(event) => setForm({ ...form, fontDisplayPolicy: event.target.value as FontDisplayPolicy })}>
@@ -163,7 +163,7 @@ export function SettingsForm() {
               ))}
             </Select>
           </Field>
-          <Field label="Large-file threshold (KB)" htmlFor="pref-threshold" hint={`The Asset Analyzer flags files above this size. ${THRESHOLD_KB_MIN}–${THRESHOLD_KB_MAX.toLocaleString("en-US")}.`}>
+          <Field label="Large-file threshold (KB)" htmlFor="pref-threshold" hint={`Website Health local asset analysis flags files above this size. ${THRESHOLD_KB_MIN}–${THRESHOLD_KB_MAX.toLocaleString("en-US")}.`}>
             <Input
               id="pref-threshold"
               inputMode="numeric"

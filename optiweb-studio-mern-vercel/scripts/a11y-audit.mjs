@@ -190,8 +190,7 @@ const PAGES = [
   ["/app/images", "Image Optimizer"],
   ["/app/documents", "PDF & PowerPoint Studio"],
   ["/app/fonts", "Font Optimizer"],
-  ["/app/assets", "Asset Analyzer"],
-  ["/app/audit", "Website Performance Audit"],
+  ["/app/audit", "Website Health Audit"],
   ["/app/settings", "Settings"],
   ["/app/history", "History"],
   ["/app/usage", "Storage"],
@@ -220,6 +219,10 @@ for (const [route, heading] of PAGES) {
   const found = ready ? problems() : ["the page did not render"];
   check(`${route} — "${h1}"`, found.length === 0 && (heading === null || h1 === heading), [heading !== null && h1 !== heading ? `the heading should be "${heading}"` : null, ...found].filter(Boolean).slice(0, 8).join("; "));
 }
+window.history.pushState({}, "", "/app/assets");
+window.dispatchEvent(new window.PopStateEvent("popstate"));
+await waitFor(() => document.body.textContent.includes("Drop images or stylesheets"));
+check("the former Asset Analyzer URL opens the integrated Website Health local-assets section", document.querySelector("h1")?.textContent?.trim() === "Website Health Audit" && document.body.textContent.includes("Local asset analysis"));
 check("each page has its own main heading", titles.size === PAGES.length, [...titles].join(" | "));
 // A page reached from another page must not keep that page's title in the tab.
 check("each page has its own title in the browser tab, with the product's name in it", new Set(tabTitles.values()).size === PAGES.length && [...tabTitles.values()].every((title) => title.includes("Unikit Studio")), [...tabTitles].map(([route, title]) => `${route}: ${title}`).join(" | "));

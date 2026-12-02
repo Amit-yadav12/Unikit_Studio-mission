@@ -14,8 +14,7 @@ const tools = [
   { id: "images", number: "01", category: "MEDIA", name: "Image Optimizer", description: "Compress, resize, and convert images with a precise before-and-after view.", tags:["WebP", "AVIF", "PNG"] },
   { id: "documents", number: "02", category: "DOCUMENTS", name: "PDF & PowerPoint Studio", description: "Compress and convert PDFs and modern PowerPoint files on your device.", tags:["PDF", "PPTX", "Local"] },
   { id: "fonts", number: "03", category: "TYPOGRAPHY", name: "Font Optimizer", description: "Inspect font-face rules and fine-tune how your web fonts load.", tags:["CSS", "font-display"] },
-  { id: "assets", number: "04", category: "INSPECTION", name: "Asset Analyzer", description: "Inspect file weight, dimensions, and opportunities to trim your assets.", tags:["Images", "Stylesheets"] },
-  { id: "audit", number: "05", category: "DIAGNOSTICS", name: "Website Audit", description: "Audit a public page and discover what contributes to its weight.", tags:["URL", "Resources"] },
+  { id: "audit", number: "04", category: "DIAGNOSTICS", name: "Website Health Audit", description: "Check public-page performance, links, accessibility signals and resources, with local asset analysis in one workspace.", tags:["URL", "Links", "Assets"] },
 ] as const;
 
 export default function LandingPage() {
@@ -40,7 +39,7 @@ export default function LandingPage() {
       <div className="format-strip"><div className="studio-width format-inner"><span className="format-caption"><FileImage aria-hidden="true" size={14}/>SUPPORTED INPUTS</span><div className="format-names">{["JPEG","PNG","WebP","AVIF","GIF","TIFF"].map(f=><span key={f}>{f}</span>)}</div><Link href="#formats">Format guide <ArrowUpRight aria-hidden="true" size={13}/></Link></div></div>
       <section id="toolkit" className="studio-toolkit studio-width" aria-labelledby="toolkit-heading">
         <div className="section-kicker"><span/> THE TOOLKIT</div>
-        <div className="toolkit-intro"><div><h2 id="toolkit-heading">One studio. Five focused tools.</h2><p>Purpose-built utilities for web assets, documents and diagnostics.</p></div><Link href="/app" className="section-link">View workspace <ArrowUpRight aria-hidden="true" size={14}/></Link></div>
+        <div className="toolkit-intro"><div><h2 id="toolkit-heading">One studio. Four focused tools.</h2><p>Purpose-built workspaces for media, documents, typography and complete website health.</p></div><Link href="/app" className="section-link">View workspace <ArrowUpRight aria-hidden="true" size={14}/></Link></div>
         <div className="tool-grid">{tools.map(tool=><Link key={tool.id} href={`/app/${tool.id}`} className={`studio-tool tool-${tool.id}`}>
           <div className="tool-card-top"><span><b>{tool.number}</b> / {tool.category}</span><ArrowUpRight aria-hidden="true" size={15}/></div>
           <div className="tool-visual"><ToolArt kind={tool.id}/></div><div className="tool-card-body"><h3>{tool.name}</h3><p>{tool.description}</p><div className="tool-tags">{tool.tags.map(tag=><span key={tag}>{tag}</span>)}</div></div>
