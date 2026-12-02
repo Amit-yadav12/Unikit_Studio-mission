@@ -58,6 +58,15 @@ type AuditResponse = {
   pagespeed: { configured: boolean; lab: Record<string, { value: number | string | null; source: string; kind: string }> | null; field: Record<string, { value: number | string | null; source: string; kind: string }> | null; error?: string };
 };
 
+type ResourceCheckState = "confirmed-http-failure" | "not-verified" | "responded";
+
+/** Keep transport failures separate from skipped, blocked, or budget-limited requests. */
+function resourceCheckState(resource: AuditResponse["resources"][number]): ResourceCheckState {
+  if (resource.status !== null && resource.status >= 400) return "confirmed-http-failure";
+  if (resource.skipped || resource.status === null) return "not-verified";
+  return "responded";
+}
+
 export function WebsiteAudit() {
   const { push } = useToast();
   const [url, setUrl] = useState("https://example.com/");
@@ -234,13 +243,13 @@ export function WebsiteAudit() {
           </Panel>
 
           <Panel>
-            <PanelHeader title="Accessibility · axe-core" description={`Static HTML scan · ${report.accessibility.pagesChecked} page(s) checked · ${report.accessibility.passes} passing rules · ${report.accessibility.incomplete} checks need manual review`} />
+            <PanelHeader title="Accessibility · axe-core (initial HTML)" description={`Static initial-HTML scan only · ${report.accessibility.pagesChecked} page(s) checked · ${report.accessibility.passes} passing rules · ${report.accessibility.incomplete} checks need manual review. JavaScript-rendered content, loaded styles, and actual browser rendering are not checked; this is not WCAG certification.`} />
             {report.accessibility.violations.length > 0 ? <ul className="flex flex-col gap-2">{report.accessibility.violations.map((issue, index) => <li key={`${issue.page}:${issue.id}:${index}`} className="border border-line px-3 py-2.5"><div className="flex flex-wrap items-center gap-2"><StatusBadge tone={issue.impact === "critical" || issue.impact === "serious" ? "danger" : "warn"}>{issue.impact ?? "needs review"}</StatusBadge><span className="font-mono text-2xs text-muted">{issue.id}</span><a href={issue.helpUrl} target="_blank" rel="noreferrer" className="text-xs font-medium text-accent underline">{issue.help}</a></div><p className="mt-1 text-2xs text-muted">WCAG: {issue.wcag.length ? issue.wcag.join(", ") : "best practice / no WCAG tag"} · Source page: {issue.page}</p>{issue.targets.length > 0 && <p className="mt-1 break-all font-mono text-2xs text-ink-soft">Affected: {issue.targets.join(" · ")}</p>}</li>)}</ul> : <p className="text-sm text-muted">No automated axe-core violations were reported in the static content that was checked. This is not a WCAG conformance certificate.</p>}
             <ul className="mt-3 list-disc space-y-1 pl-5 text-xs leading-relaxed text-muted">{report.accessibility.limitations.map((limitation) => <li key={limitation}>{limitation}</li>)}</ul>
           </Panel>
 
           <Panel>
-            <PanelHeader title="Findings" />
+            <PanelHeader title="Audit findings" description="Confirmed HTTP failures are based on received status codes. A blocked, skipped, or timed-out request is not treated as a confirmed broken link." />
             <ul className="flex flex-col gap-2">
               {report.findings.map((finding) => (
                 <li key={finding.id} className="border border-line px-3 py-2.5">
@@ -260,15 +269,16 @@ export function WebsiteAudit() {
 
           <Panel padded={false}>
             <div className="px-4 pt-4 sm:px-5">
-              <PanelHeader title="Resource inventory" description="Sizes are the bytes we actually downloaded, not estimated." />
+              <PanelHeader title="Broken links & resource checks" description="A received HTTP status of 400 or higher is a confirmed HTTP failure. A request with no status was not verified (for example, it may have been blocked or stopped by an audit limit); it is not counted as a broken link. Sizes are bytes actually downloaded, not estimated." />
             </div>
-            <TableShell minWidth={940}>
+            <TableShell minWidth={1080}>
               <thead>
                 <tr>
                   <Th>URL</Th>
                   <Th>Found on page</Th>
                   <Th>Kind</Th>
-                  <Th numeric>Status</Th>
+                  <Th>Check result</Th>
+                  <Th numeric>HTTP</Th>
                   <Th numeric>Bytes</Th>
                   <Th numeric>Dimensions</Th>
                 </tr>
@@ -286,6 +296,14 @@ export function WebsiteAudit() {
                     </Td>
                     <Td mono><span className="block max-w-[18rem] truncate" title={resource.page}>{resource.page}</span></Td>
                     <Td mono>{resource.kind}</Td>
+                    <Td>
+                      {(() => {
+                        const state = resourceCheckState(resource);
+                        const tone = state === "confirmed-http-failure" ? "danger" : state === "not-verified" ? "warn" : "neutral";
+                        const label = state === "confirmed-http-failure" ? "Confirmed HTTP failure" : state === "not-verified" ? "Not verified" : "Responded";
+                        return <StatusBadge tone={tone}>{label}</StatusBadge>;
+                      })()}
+                    </Td>
                     <Td numeric>{resource.status ?? "—"}</Td>
                     <Td numeric>{resource.transferredBytes != null ? formatBytes(resource.transferredBytes) : "—"}</Td>
                     <Td numeric>{resource.width && resource.height ? `${resource.width}×${resource.height}` : "—"}</Td>
