@@ -7,6 +7,8 @@
  * labelled as such. Missing field data is reported as unavailable, never filled in.
  */
 import { parse as parseHtml } from "node-html-parser";
+import axe from "axe-core";
+import { JSDOM } from "jsdom";
 import { lookup } from "node:dns/promises";
 import { isIP } from "node:net";
 import * as http from "node:http";
@@ -23,7 +25,7 @@ export type AuditResource = {
   url: string;
   /** The page whose HTML named this resource first. For a document, the document itself. */
   page: string;
-  kind: "document" | "image" | "stylesheet" | "font" | "script" | "other";
+  kind: "document" | "link" | "image" | "stylesheet" | "font" | "script" | "other";
   origin: "document-html" | "stylesheet";
   status: number | null;
   contentType: string | null;
@@ -32,6 +34,7 @@ export type AuditResource = {
   height: number | null;
   skipped?: string;
   finding?: string;
+  redirects?: string[];
 };
 
 export type AuditFinding = {
@@ -91,6 +94,15 @@ export type AuditReport = {
     scriptBytes: number;
   };
   findings: AuditFinding[];
+  accessibility: {
+    engine: "axe-core";
+    mode: "static-initial-html";
+    pagesChecked: number;
+    passes: number;
+    incomplete: number;
+    violations: Array<{ page: string; id: string; impact: axe.ImpactValue | undefined; help: string; helpUrl: string; wcag: string[]; targets: string[] }>;
+    limitations: string[];
+  };
   pagespeed: {
     configured: boolean;
     lab: Record<string, { value: number | string | null; source: string; kind: EvidenceKind }> | null;
@@ -249,8 +261,9 @@ async function fetchPublic(
   maxBytes: number,
   deadline: number,
   reserveMs = 0,
-): Promise<{ status: number; contentType: string | null; body: Buffer; finalUrl: string }> {
+): Promise<{ status: number; contentType: string | null; body: Buffer; finalUrl: string; redirects?: string[] }> {
   let current = url;
+  const redirects: string[] = [];
   for (let hop = 0; hop <= 3; hop += 1) {
     const remainingMs = deadline - Date.now() - reserveMs;
     if (remainingMs <= 100) throw unprocessable("The audit reached its overall time budget.", "Reduce the audit scope or retry with fewer resources.");
@@ -278,6 +291,7 @@ async function fetchPublic(
 
     if (response.status >= 300 && response.status < 400) {
       if (!response.location) throw unprocessable("The remote host returned a redirect without a Location header.");
+      redirects.push(current.href);
       current = new URL(response.location, current);
       if (current.protocol !== "http:" && current.protocol !== "https:") {
         throw badRequest("Redirected to a non-http URL.");
@@ -290,6 +304,7 @@ async function fetchPublic(
       contentType: response.contentType,
       body: response.body,
       finalUrl: current.href,
+      redirects,
     };
   }
   throw unprocessable("Too many redirects.");
@@ -375,7 +390,7 @@ async function pagespeed(url: string, timeoutMs: number) {
 }
 
 /** Fetches one public URL, with a size limit and a deadline. The default refuses private and reserved destinations. */
-export type AuditFetcher = (url: URL, maxBytes: number, deadline: number, reserveMs?: number) => Promise<{ status: number; contentType: string | null; body: Buffer; finalUrl: string }>;
+export type AuditFetcher = (url: URL, maxBytes: number, deadline: number, reserveMs?: number) => Promise<{ status: number; contentType: string | null; body: Buffer; finalUrl: string; redirects?: string[] }>;
 
 type Fetched = Awaited<ReturnType<AuditFetcher>>;
 type EntryDocument = { finalUrl: string; status: number; contentType: string | null; bytes: number; title: string | null };
@@ -412,6 +427,20 @@ async function inParallel<T, R>(items: readonly T[], limit: number, worker: (ite
 }
 
 /** Resource URLs named in a page's HTML, in document order, without duplicates. */
+function linkUrls(root: ReturnType<typeof parseHtml>, base: URL): string[] {
+  const found = new Set<string>();
+  for (const anchor of root.querySelectorAll("a[href]")) {
+    const href = abs(base, anchor.getAttribute("href"));
+    if (!href) continue;
+    try {
+      const target = new URL(href);
+      if ((target.protocol === "http:" || target.protocol === "https:") && !target.hash) found.add(target.href);
+      else if (target.protocol === "http:" || target.protocol === "https:") { target.hash = ""; found.add(target.href); }
+    } catch { /* malformed link */ }
+  }
+  return [...found];
+}
+
 function resourceUrls(root: ReturnType<typeof parseHtml>, base: URL): string[] {
   const found = new Set<string>();
   const push = (href: string | null) => {
@@ -447,6 +476,34 @@ function resourceUrls(root: ReturnType<typeof parseHtml>, base: URL): string[] {
  * order, without duplicates. Only these are ever followed: the audit never
  * leaves the origin it was pointed at.
  */
+type StaticAxeResult = { passes: number; incomplete: number; violations: AuditReport["accessibility"]["violations"]; skipped?: string };
+
+async function runStaticAxe(html: string, page: string): Promise<StaticAxeResult> {
+  const tagCount = (html.match(/<\/?[a-z][^>]*>/gi) ?? []).length;
+  if (html.length > 350_000 || tagCount > 12_000) return { passes: 0, incomplete: 0, violations: [], skipped: "The static axe-core scan was skipped because this page exceeds the accessibility DOM safety budget." };
+  const dom = new JSDOM(html, { url: page, runScripts: "outside-only", pretendToBeVisual: true });
+  try {
+    const window = dom.window as unknown as Window & { axe?: typeof axe };
+    (dom.window as unknown as { eval: (source: string) => void }).eval(axe.source);
+    if (!window.axe) throw new Error("axe-core did not initialize in the isolated document.");
+    const result = await window.axe.run(window.document, {
+      runOnly: { type: "tag", values: ["wcag2a", "wcag2aa", "wcag21a", "wcag21aa", "wcag22aa", "best-practice"] },
+    });
+    const violations = result.violations.slice(0, 100).map((item) => ({
+      page,
+      id: item.id,
+      impact: item.impact,
+      help: item.help,
+      helpUrl: item.helpUrl,
+      wcag: item.tags.filter((tag) => /^wcag\d/.test(tag) || tag === "best-practice"),
+      targets: [...new Set(item.nodes.flatMap((node) => node.target.map((selector) => String(selector))))].slice(0, 20),
+    }));
+    return { passes: result.passes.length, incomplete: result.incomplete.length, violations };
+  } finally {
+    dom.window.close();
+  }
+}
+
 function sameOriginPages(root: ReturnType<typeof parseHtml>, base: URL): URL[] {
   const self = `${base.pathname}${base.search}`;
   const seen = new Set<string>([self]);
@@ -535,30 +592,31 @@ export async function runWebsiteAudit(rawUrl: string, options: AuditOptions = {}
   const pages: AuditPage[] = [];
   const resources: AuditResource[] = [];
   const findings: AuditFinding[] = [];
+  const accessibilityRuns: Array<{ page: string; result: StaticAxeResult }> = [];
   const requested = new Set<string>();
-  const skippedRow = (href: string, page: string, reason: string): AuditResource => ({
-    url: href, page, kind: classify(href, null), origin: "document-html", status: null, contentType: null, transferredBytes: null, width: null, height: null, skipped: reason,
+  const skippedRow = (href: string, page: string, reason: string, isLink = false): AuditResource => ({
+    url: href, page, kind: isLink ? "link" : classify(href, null), origin: "document-html", status: null, contentType: null, transferredBytes: null, width: null, height: null, skipped: reason,
   });
 
-  /** Requests one resource and measures it. Never throws: a failure becomes a row that says why. */
-  const inspect = async (href: string, page: string): Promise<AuditResource> => {
+  /** Requests one resource or link and measures it. Never throws: a failure becomes a row that says why. */
+  const inspect = async (href: string, page: string, isLink = false): Promise<AuditResource> => {
     if (timeLeft() <= 150) {
       stoppedBy.add("time budget");
-      return skippedRow(href, page, "overall audit time budget reached");
+      return skippedRow(href, page, "overall audit time budget reached", isLink);
     }
     let parsed: URL;
     try {
       parsed = parseHttpUrl(href);
     } catch {
-      return { ...skippedRow(href, page, "invalid URL"), kind: "other" };
+      return { ...skippedRow(href, page, "invalid URL", isLink), kind: isLink ? "link" : "other" };
     }
     try {
       const fetched = await withBudget(limits.auditMaxResourceBytes, (maxBytes) => fetcher(parsed, maxBytes, deadline, psiReserveMs));
       if (fetched === "no_budget") {
         stoppedBy.add("total byte budget");
-        return skippedRow(href, page, "total byte budget of the audit reached");
+        return skippedRow(href, page, "total byte budget of the audit reached", isLink);
       }
-      const kind = classify(fetched.finalUrl, fetched.contentType);
+      const kind = isLink ? "link" : classify(fetched.finalUrl, fetched.contentType);
       let width: number | null = null;
       let height: number | null = null;
       let finding: string | undefined;
@@ -580,22 +638,26 @@ export async function runWebsiteAudit(rawUrl: string, options: AuditOptions = {}
         if (gaps === null) finding = "Stylesheet could not be parsed.";
         else if (gaps.missing > 0) finding = `${gaps.missing} of ${gaps.total} @font-face rules lack font-display.`;
       }
+      if (isLink && fetched.status >= 400) finding = `Link returned HTTP ${fetched.status}.`;
+      else if (isLink && (fetched.redirects?.length ?? 0) > 0) finding = `Link redirected ${fetched.redirects!.length} time${fetched.redirects!.length === 1 ? "" : "s"} before reaching HTTP ${fetched.status}.`;
       if (finding) {
         findings.push({
           id: crypto.randomUUID(),
-          severity: kind === "image" ? "warning" : "info",
+          severity: (kind === "image" || (isLink && fetched.status >= 400)) ? "warning" : "info",
           title: finding,
           evidence: `${fetched.finalUrl} · ${fetched.body.byteLength} bytes · HTTP ${fetched.status}`,
           action:
-            kind === "image"
-              ? "Download the image and run it through the Image Optimizer, or re-export at the displayed size."
-              : "Open the Font Optimizer with this stylesheet.",
+            isLink
+              ? "Update the destination, restore the missing page, or remove the broken link from the source page."
+              : kind === "image"
+                ? "Download the image and run it through the Image Optimizer, or re-export at the displayed size."
+                : "Open the Font Optimizer with this stylesheet.",
           heuristic: kind === "image",
         });
       }
-      return { url: fetched.finalUrl, page, kind, origin: "document-html", status: fetched.status, contentType: fetched.contentType, transferredBytes: fetched.body.byteLength, width, height, finding };
+      return { url: href, page, kind, origin: "document-html", status: fetched.status, contentType: fetched.contentType, transferredBytes: fetched.body.byteLength, width, height, finding, redirects: fetched.redirects };
     } catch (error) {
-      return skippedRow(href, page, error instanceof Error ? error.message : "fetch failed");
+      return skippedRow(href, page, error instanceof Error ? error.message : "fetch failed", isLink);
     }
   };
 
@@ -635,8 +697,23 @@ export async function runWebsiteAudit(rawUrl: string, options: AuditOptions = {}
       continue;
     }
 
-    const root = parseHtml(document.body.toString("utf8"));
+    const html = document.body.toString("utf8");
+    const root = parseHtml(html);
     const title = root.querySelector("title")?.text?.trim() || null;
+    let accessibility: StaticAxeResult;
+    try { accessibility = await runStaticAxe(html, document.finalUrl); }
+    catch { accessibility = { passes: 0, incomplete: 0, violations: [], skipped: "axe-core could not complete its static scan for this document." }; }
+    accessibilityRuns.push({ page: document.finalUrl, result: accessibility });
+    for (const violation of accessibility.violations) {
+      findings.push({
+        id: `axe:${document.finalUrl}:${violation.id}`,
+        severity: violation.impact === "critical" || violation.impact === "serious" ? "issue" : "warning",
+        title: `Accessibility: ${violation.help}`,
+        evidence: `${document.finalUrl} · ${violation.targets.slice(0, 3).join(", ") || "page-level issue"} · axe rule ${violation.id}${violation.wcag.length ? ` · ${violation.wcag.join(", ")}` : ""}`,
+        action: `Review the affected markup and follow the axe-core guidance: ${violation.helpUrl}`,
+        heuristic: false,
+      });
+    }
     if (first) {
       entry = { finalUrl: document.finalUrl, status: document.status, contentType: document.contentType, bytes: document.body.byteLength, title };
       // Further pages come from this page only, and only as many as were asked for.
@@ -645,15 +722,20 @@ export async function runWebsiteAudit(rawUrl: string, options: AuditOptions = {}
 
     // Relative URLs are resolved against the address the document was finally served from.
     const named = resourceUrls(root, finalUrl);
-    discoveredTotal += named.length;
-    if (named.length > limits.auditMaxResources) stoppedBy.add("resources-per-page limit");
-    // A resource that an earlier page already named is not requested again.
-    const fresh = named.slice(0, limits.auditMaxResources).filter((href) => !requested.has(href));
-    for (const href of fresh) requested.add(href);
+    const linked = linkUrls(root, finalUrl);
+    // Reserve a small share of each page's bounded request budget for links,
+    // then inspect assets; additional links use any remaining capacity.
+    const prioritizedLinks = linked.slice(0, Math.min(8, linked.length));
+    const candidates = [...prioritizedLinks.map((href) => ({ href, isLink: true })), ...named.map((href) => ({ href, isLink: false })), ...linked.slice(prioritizedLinks.length).map((href) => ({ href, isLink: true }))];
+    discoveredTotal += candidates.length;
+    if (candidates.length > limits.auditMaxResources) stoppedBy.add("resources-per-page limit");
+    // Shared assets are fetched once. Links are checked per source page so each finding names its origin.
+    const fresh = candidates.slice(0, limits.auditMaxResources).filter(({ href, isLink }) => !requested.has(isLink ? `${href}|link|${document.finalUrl}` : href));
+    for (const { href, isLink } of fresh) requested.add(isLink ? `${href}|link|${document.finalUrl}` : href);
 
     resources.push({ url: document.finalUrl, page: document.finalUrl, kind: "document", origin: "document-html", status: document.status, contentType: document.contentType, transferredBytes: document.body.byteLength, width: null, height: null });
-    resources.push(...(await inParallel(fresh, limits.auditConcurrency, (href) => inspect(href, document.finalUrl))));
-    pages.push({ url: document.finalUrl, status: document.status, contentType: document.contentType, bytes: document.body.byteLength, title, resourcesFound: named.length, resourcesRequested: fresh.length });
+    resources.push(...(await inParallel(fresh, limits.auditConcurrency, ({ href, isLink }) => inspect(href, document.finalUrl, isLink))));
+    pages.push({ url: document.finalUrl, status: document.status, contentType: document.contentType, bytes: document.body.byteLength, title, resourcesFound: candidates.length, resourcesRequested: fresh.length });
   }
 
   if (entry === null) throw unprocessable("The page could not be read within the audit's limits.");
@@ -710,6 +792,19 @@ export async function runWebsiteAudit(rawUrl: string, options: AuditOptions = {}
       scriptBytes: sum("script"),
     },
     findings,
+    accessibility: {
+      engine: "axe-core",
+      mode: "static-initial-html",
+      pagesChecked: accessibilityRuns.filter((run) => !run.result.skipped).length,
+      passes: accessibilityRuns.reduce((total, run) => total + run.result.passes, 0),
+      incomplete: accessibilityRuns.reduce((total, run) => total + run.result.incomplete, 0),
+      violations: accessibilityRuns.flatMap((run) => run.result.violations),
+      limitations: [
+        "axe-core is run against bounded static HTML in an isolated, non-executing DOM. Site JavaScript, dynamically injected content, loaded stylesheets and actual rendered contrast are not evaluated.",
+        "Manual review is still required for keyboard operation, focus order, meaningful alt text, captions, error recovery, and screen-reader behavior. Automated checks cannot certify WCAG conformance.",
+        ...accessibilityRuns.filter((run) => run.result.skipped).map((run) => `${run.page}: ${run.result.skipped}`),
+      ],
+    },
     pagespeed: psi,
   };
 }

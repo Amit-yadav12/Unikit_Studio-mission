@@ -1,13 +1,12 @@
 import { useEffect, type ReactNode } from "react";
 import { Link } from "react-router-dom";
-import { ArrowRight, FileCode2, FileStack, Globe, ImageDown, ScanSearch, ShieldCheck } from "lucide-react";
+import { ArrowRight, FileCode2, FileStack, Globe, ImageDown, ShieldCheck } from "lucide-react";
 import { WorkspaceShell } from "@/components/layout/WorkspaceShell";
 import { ButtonLink } from "@/components/ui/Button";
 import { PageHeader, Panel, PanelHeader, StatStrip } from "@/components/ui/Layout";
 import { ImageOptimizer } from "@/features/images/ImageOptimizer";
 import { FontOptimizer } from "@/features/fonts/FontOptimizer";
-import { AssetAnalyzer } from "@/features/assets/AssetAnalyzer";
-import { WebsiteAudit } from "@/features/audit/WebsiteAudit";
+import { WebsiteHealthWorkspace } from "@/features/audit/WebsiteHealthWorkspace";
 import { SettingsForm } from "@/features/settings/SettingsForm";
 import { formatBytes, formatNumber, formatSavingsPercent } from "@/lib/format";
 import { usePreferences } from "@/lib/preferences";
@@ -33,7 +32,7 @@ export function ImagePage() {
       context="Convert, compress and compare, inside this browser tab"
       eyebrow="Tool"
       description="Reduce image weight while keeping the visual quality you need. Your images are processed on this device and are not uploaded."
-      actions={<ButtonLink href="/app/assets" variant="secondary" size="sm">Analyze first</ButtonLink>}
+      actions={<ButtonLink href="/app/audit" variant="secondary" size="sm">Website Health</ButtonLink>}
     >
       <ImageOptimizer />
     </PageFrame>
@@ -58,25 +57,26 @@ export function AssetsPage() {
   const preferences = usePreferences();
   return (
     <PageFrame
-      title="Asset Analyzer"
-      context="Evidence-based diagnostics for files on this device"
-      eyebrow="Diagnostic"
-      description="Inspect image weight, dimensions, metadata and CSS font-loading gaps before converting anything."
+      title="Website Health Audit"
+      context="Website diagnostics and local asset inspection"
+      eyebrow="Website health"
+      description="Inspect public-page performance, linked resources and page structure, or analyze selected local assets."
     >
-      <AssetAnalyzer thresholdKb={preferences.analyzerThresholdKb} />
+      <WebsiteHealthWorkspace initialView="assets" thresholdKb={preferences.analyzerThresholdKb} />
     </PageFrame>
   );
 }
 
 export function AuditPage() {
+  const preferences = usePreferences();
   return (
     <PageFrame
-      title="Website Performance Audit"
-      context="Document-level inspection of a public URL"
-      eyebrow="Lab measurement"
-      description="Inspect a public page and the resources it names. Browser-rendered and field metrics are reported only when a real measurement source provides them."
+      title="Website Health Audit"
+      context="Performance, links, accessibility and assets"
+      eyebrow="Website health"
+      description="Inspect public page performance and linked resources, then switch to local asset analysis. Static HTML checks are labeled; scripts are not executed."
     >
-      <WebsiteAudit />
+      <WebsiteHealthWorkspace thresholdKb={preferences.analyzerThresholdKb} />
     </PageFrame>
   );
 }
@@ -91,10 +91,9 @@ export function SettingsPage() {
 
 const TOOLS = [
   { title: "Image Optimizer", desc: "Convert to WebP, AVIF, JPEG or PNG and compare real output bytes.", href: "/app/images", icon: ImageDown, where: "runs in this browser" },
-  { title: "Documents", desc: "Compress and convert PDF and PowerPoint files locally.", href: "/app/documents", icon: FileStack, where: "runs in this browser" },
+  { title: "PDF & PowerPoint Studio", desc: "Compress, merge, split and convert PDFs and modern PowerPoint files locally.", href: "/app/documents", icon: FileStack, where: "runs in this browser" },
   { title: "Font Optimizer", desc: "Find and patch @font-face rules that lack font-display.", href: "/app/fonts", icon: FileCode2, where: "runs in this browser" },
-  { title: "Asset Analyzer", desc: "Read dimensions, weight and metadata from file headers.", href: "/app/assets", icon: ScanSearch, where: "runs in this browser" },
-  { title: "Website Audit", desc: "Inspect a public page and the assets it names.", href: "/app/audit", icon: Globe, where: "the server fetches the URL" },
+  { title: "Website Health Audit", desc: "Inspect performance, links, accessibility signals, resources and local assets.", href: "/app/audit", icon: Globe, where: "URL audit on server · selected files local" },
 ] as const;
 
 export function OverviewPage() {
