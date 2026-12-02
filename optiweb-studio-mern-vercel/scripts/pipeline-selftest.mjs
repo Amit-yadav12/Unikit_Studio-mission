@@ -27,6 +27,7 @@ process.on("unhandledRejection", (error) => { crashed(error); process.exit(1); }
 
 const MP = 1_000_000;
 const plan = await import("../src/features/images/engine/plan.ts");
+const edit = await import("../src/features/images/engine/edit.ts");
 const { createImageEngine } = await import("../src/features/images/engine/engine.ts");
 /** A fresh copy of the pipeline module: what it learns about a browser (which types it encodes, whether it rotates) is remembered per copy. */
 let copies = 0;
@@ -136,6 +137,7 @@ async function run(options = {}, jobOptions = {}) {
     source: { format: "jpeg", width: options.width ?? 800, height: options.height ?? 600, orientation: null, mayHaveAlpha: false, ...jobOptions.source },
     maxWidth: jobOptions.maxWidth ?? null,
     maxHeight: jobOptions.maxHeight ?? null,
+    edit: jobOptions.edit,
     candidates: jobOptions.candidates ?? [candidate("webp")],
     avifMaxPixels: jobOptions.avifMaxPixels ?? 24 * MP,
   };
@@ -224,6 +226,28 @@ section("pipeline: rotation");
   check("when the decoder already rotated, the pipeline does not rotate a second time", native.result.outputWidth === 160 && native.result.outputHeight === 240 && !native.output.calls.some((call) => call[0] === "setTransform" && call.slice(1).join() !== "1,0,0,1,0,0"), JSON.stringify(native.output.calls.filter((call) => call[0] === "setTransform")));
   const limited = await run({ width: 240, height: 160, decoderAppliesOrientation: false }, { source, maxWidth: 80 });
   check("a width limit applies to the image as shown: 160 × 240 with max width 80 is 80 × 120", limited.result.outputWidth === 80 && limited.result.outputHeight === 120, `${limited.result.outputWidth}x${limited.result.outputHeight}`);
+}
+
+section("image editor: center crop, rotation, flips and resize stay in one local canvas pass");
+{
+  const square = edit.imageEditGeometry(800, 600, { ...edit.DEFAULT_IMAGE_EDIT, cropAspect: "1:1" });
+  check("a square crop from 800 × 600 removes equal 100 px strips from each side", square.cropX === 100 && square.cropY === 0 && square.cropWidth === 600 && square.cropHeight === 600 && square.outputWidth === 600 && square.outputHeight === 600);
+  const squareMatrix = edit.imageEditMatrix(800, 600, 1, { ...edit.DEFAULT_IMAGE_EDIT, cropAspect: "1:1" }, square);
+  check("the crop transform maps only the centered 600 × 600 region into the output", squareMatrix.join() === "1,0,0,1,-100,0", squareMatrix.join());
+  const rotate = edit.imageEditGeometry(800, 600, { ...edit.DEFAULT_IMAGE_EDIT, rotation: 90 });
+  check("a clockwise quarter-turn swaps output dimensions", rotate.outputWidth === 600 && rotate.outputHeight === 800);
+  const rotateMatrix = edit.imageEditMatrix(800, 600, 1, { ...edit.DEFAULT_IMAGE_EDIT, rotation: 90 }, rotate);
+  check("the 90-degree edit matrix maps all four corners within the rotated canvas", rotateMatrix.join() === "0,1,-1,0,600,0", rotateMatrix.join());
+  const flipped = edit.imageEditGeometry(800, 600, { ...edit.DEFAULT_IMAGE_EDIT, flipHorizontal: true });
+  check("horizontal flip mirrors around the image's right edge", edit.imageEditMatrix(800, 600, 1, { ...edit.DEFAULT_IMAGE_EDIT, flipHorizontal: true }, flipped).join() === "-1,0,0,1,800,0");
+  const ratio = edit.imageEditGeometry(800, 600, { ...edit.DEFAULT_IMAGE_EDIT, cropAspect: "16:9" });
+  check("16:9 framing center-crops 75 px from both vertical edges", ratio.cropX === 0 && ratio.cropY === 75 && ratio.cropWidth === 800 && ratio.cropHeight === 450 && ratio.outputWidth === 800 && ratio.outputHeight === 450);
+  const capped = edit.imageEditGeometry(800, 600, { ...edit.DEFAULT_IMAGE_EDIT, rotation: 90 }, 400, null);
+  check("maximum width is applied after rotation, preserving its proportions", capped.outputWidth === 400 && capped.outputHeight === 533);
+  const { result, output } = await run({ width: 800, height: 600 }, { edit: { ...edit.DEFAULT_IMAGE_EDIT, cropAspect: "1:1", rotation: 90 } });
+  check("the worker sends crop and rotation to one bounded 600 × 600 output canvas", result.outputWidth === 600 && result.outputHeight === 600 && output.created === "600x600" && result.resized === true);
+  const matrixCall = output.calls.find((call) => call[0] === "setTransform");
+  check("the worker applies the combined crop/rotation matrix before drawing source pixels", matrixCall?.slice(1).join() === "0,1,-1,0,600,-100", JSON.stringify(matrixCall));
 }
 
 section("pipeline: transparency");

@@ -73,6 +73,14 @@ tab and optimize an image.
     original, the original file is kept unchanged. A result is never larger.
 - **Quality** 30 to 100. **Maximum width and height** 16 to 16,000 px.
   Proportions are kept and an image is never enlarged.
+- **Framing and orientation:** optional centered crops at original, 1:1, 4:3,
+  3:2, 16:9, 3:4, 2:3 or 9:16; clockwise quarter-turn rotation; horizontal and
+  vertical flips. These edits run in the existing local image worker before
+  resizing and encoding. Crop placement is centered; a free-position crop box
+  is not provided.
+- **Background removal:** not offered in this build. No segmentation model is
+  bundled, so the app does not simulate cutouts with a color filter or upload
+  photos to a removal service.
 - **Exact application targets** (not guarantees about a device or host):
   - 5 MB per image; 5 images per batch; 20 MB aggregate input;
   - 24 MP decoded pixels per image, checked from the header before decoding;

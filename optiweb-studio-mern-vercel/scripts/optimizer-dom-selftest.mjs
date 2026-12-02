@@ -49,6 +49,7 @@ Object.defineProperty(globalThis, "Worker", { value: window.Worker, configurable
 const loader = await createModuleLoader();
 const { mountImageOptimizer } = await loader.load("/scripts/lib/mount-image-optimizer.tsx");
 const plan = await loader.load("/src/features/images/engine/plan.ts");
+const edit = await loader.load("/src/features/images/engine/edit.ts");
 const { formatBytes } = await loader.load("/src/lib/format.ts");
 
 const sha256 = (data) => createHash("sha256").update(data).digest("hex");
@@ -92,16 +93,16 @@ function answer({ job, events }) {
     events.failed(request.id, { id: request.id, ...failure });
     return;
   }
-  const size = plan.targetSize(request.source.width, request.source.height, request.maxWidth, request.maxHeight);
+  const size = edit.imageEditGeometry(request.source.width, request.source.height, request.edit, request.maxWidth, request.maxHeight);
   const transparent = TRANSPARENT.has(name);
   events.stage(request.id, "decoding");
   events.done(request.id, {
     id: request.id,
     decodedWidth: request.source.width,
     decodedHeight: request.source.height,
-    outputWidth: size.width,
-    outputHeight: size.height,
-    resized: size.resized,
+    outputWidth: size.outputWidth,
+    outputHeight: size.outputHeight,
+    resized: size.changed,
     usesTransparency: request.source.mayHaveAlpha ? transparent : null,
     flattened: false,
     candidates: request.candidates.map((candidate) => {
@@ -156,6 +157,17 @@ const metric = (label) => {
   return term ? text(term.parentElement) : "";
 };
 const lastDownload = () => downloads.at(-1);
+function setSelect(selector, value) {
+  const select = document.querySelector(selector);
+  if (!select) throw new Error(`Missing select ${selector}`);
+  Object.getOwnPropertyDescriptor(window.HTMLSelectElement.prototype, "value").set.call(select, String(value));
+  select.dispatchEvent(new window.Event("change", { bubbles: true }));
+}
+function setCheckbox(selector, checked) {
+  const input = document.querySelector(selector);
+  if (!input) throw new Error(`Missing checkbox ${selector}`);
+  if (input.checked !== checked) input.click();
+}
 /** Presses "Optimize N files", waits until the engine has the jobs and until the run is over. Returns the jobs of this run. */
 async function optimize(count) {
   const before = engineLog.jobs.length;
@@ -307,7 +319,7 @@ check("best-effort keeps the smallest format even when it is larger than the ori
 section("size limits and settings reach the engine as chosen");
 await tap("Single");
 await tap("JPEG");
-await tap("Size limits");
+await tap("Resize & edit");
 await waitFor(() => document.querySelector("#maxWidth") !== null);
 setValue("#maxWidth", "200");
 setValue("#quality", "61");
@@ -324,6 +336,15 @@ setValue("#quality", "61");
   await tap("Keep format");
   const same = await optimize(3);
   check("\"Keep format\" asks for each file's own format", same.map((job) => job.request.candidates[0].format).join() === "jpeg,png,png" && same.every((job) => job.request.maxWidth === null));
+  setSelect("#image-crop-ratio", "1:1");
+  setSelect("#image-rotation", "90");
+  setCheckbox('input[type="checkbox"]', true);
+  const edited = await optimize(3);
+  check("crop, rotation and flip reach the in-tab engine as explicit settings", edited.every((job) => job.request.edit?.cropAspect === "1:1" && job.request.edit.rotation === 90 && job.request.edit.flipHorizontal), JSON.stringify(edited[0].request.edit));
+  check("square cropping reports equal output sides for photos of different original aspect ratios", ["600 × 600", "400 × 400", "200 × 200"].every((dimension) => resultRows().some((row) => row.dimensions === dimension)), JSON.stringify(resultRows().map((row) => row.dimensions)));
+  setSelect("#image-crop-ratio", "original");
+  setSelect("#image-rotation", "0");
+  setCheckbox('input[type="checkbox"]', false);
 }
 
 /* ================================================================ failure */

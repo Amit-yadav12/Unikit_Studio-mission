@@ -258,6 +258,18 @@ try {
       selector,
       String(value),
     );
+  const setSelect = (tab, selector, value) =>
+    tab.evaluate(
+      (target, next) => {
+        const element = document.querySelector(target);
+        if (!(element instanceof window.HTMLSelectElement)) return false;
+        Object.getOwnPropertyDescriptor(window.HTMLSelectElement.prototype, "value").set.call(element, next);
+        element.dispatchEvent(new Event("change", { bubbles: true }));
+        return true;
+      },
+      selector,
+      String(value),
+    );
   const selectFiles = async (tab, paths) => {
     const element = await tab.$('input[type="file"]');
     await element.uploadFile(...paths);
@@ -610,7 +622,7 @@ try {
   section("P9 · Size limits are respected and nothing is enlarged");
   await startOver(tab);
   await choose(tab, "Output format", "WebP");
-  await clickButton(tab, "Size limits");
+  await clickButton(tab, "Resize & edit");
   await tab.waitForSelector("#maxWidth");
   await setInput(tab, "#maxWidth", 200);
   await selectFiles(tab, [fixturePath("photo-800x600.jpg"), fixturePath("alpha-160x100.avif")]);
@@ -629,6 +641,20 @@ try {
   check("with both limits, the tighter one decides: 800 × 600 inside 600 × 300 is 400 × 300", table.find((entry) => entry.name === "photo-800x600.jpg").dimensions === "400 × 300", JSON.stringify(table.map((entry) => entry.dimensions)));
   await setInput(tab, "#maxWidth", "");
   await setInput(tab, "#maxHeight", "");
+  await startOver(tab);
+  await clickButton(tab, "Resize & edit");
+  check("the editor exposes centered crop, rotation and flip controls", await tab.evaluate(() => Boolean(document.querySelector("#image-crop-ratio") && document.querySelector("#image-rotation") && [...document.querySelectorAll("fieldset label")].some((label) => label.textContent.includes("Horizontal")))));
+  await setSelect(tab, "#image-crop-ratio", "2:3");
+  await setSelect(tab, "#image-rotation", "90");
+  await tab.evaluate(() => [...document.querySelectorAll("fieldset label")].find((label) => label.textContent.includes("Horizontal"))?.querySelector("input")?.click());
+  await selectFiles(tab, [fixturePath("photo-800x600.jpg")]);
+  await optimize(tab);
+  table = await results(tab);
+  const editedRow = table.find((entry) => entry.name === "photo-800x600.jpg");
+  const editedFile = await saveRow(tab, editedRow.output);
+  const editedHeader = readImageHeader(new Uint8Array(editedFile.bytes));
+  check("a 2:3 center crop, clockwise turn and horizontal flip produce a real 600 × 400 image", editedRow.dimensions === "600 × 400" && editedHeader.width === 600 && editedHeader.height === 400 && Boolean(readImageHeader(new Uint8Array(editedFile.bytes))), `${editedRow.dimensions}; ${editedHeader.width}×${editedHeader.height}`);
+  check("the image-edit output download is local and names the actual result", editedFile.url.startsWith("blob:") && editedFile.filename === editedRow.output, editedFile.filename);
 
   /* ======================================================================= */
   section("P12a · A ZIP of the results is built in the tab");
