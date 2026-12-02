@@ -51,6 +51,7 @@ function recordingBackend(options = {}) {
     encodedBytes = { "image/webp": 300, "image/jpeg": 500, "image/png": 900 },
     refuses = [],
     afterDecode = null,
+    gradientPixels = false,
   } = options;
   const log = { canvases: [], decodes: 0, released: 0, encodes: [], pixelReads: 0 };
   const decodedImage = { name: "decoded" };
@@ -62,6 +63,7 @@ function recordingBackend(options = {}) {
       globalCompositeOperation: "source-over",
       imageSmoothingEnabled: false,
       imageSmoothingQuality: "low",
+      filter: "none",
       probed: false,
       flattened: false,
       fillRect(x, y, w, h) {
@@ -77,8 +79,10 @@ function recordingBackend(options = {}) {
         canvas.calls.push(["setTransform", ...matrix]);
       },
       drawImage(source, ...rect) {
-        canvas.calls.push(["drawImage", source === decodedImage ? "decoded" : source.created, ...rect, this.imageSmoothingQuality]);
+        canvas.calls.push(["drawImage", source === decodedImage ? "decoded" : source.created, ...rect, this.imageSmoothingQuality, this.filter]);
       },
+      createImageData(w, h) { return { data: new Uint8ClampedArray(w * h * 4), width: w, height: h }; },
+      putImageData(image, x, y) { canvas.calls.push(["putImageData", x, y, image.width, image.height, Array.from(image.data)]); },
       getImageData(x, y, w, h) {
         const data = new Uint8ClampedArray(w * h * 4);
         // The usability probe: one pixel that was just written.
@@ -88,7 +92,16 @@ function recordingBackend(options = {}) {
         }
         log.pixelReads += 1;
         canvas.calls.push(["getImageData", x, y, w, h]);
-        data.fill(255);
+        if (gradientPixels) {
+          for (let row = 0; row < h; row += 1) for (let column = 0; column < w; column += 1) {
+            const offset = (row * w + column) * 4;
+            const value = Math.min(255, (x + column) ** 2 * 20);
+            data[offset] = value;
+            data[offset + 1] = value;
+            data[offset + 2] = value;
+            data[offset + 3] = 255;
+          }
+        } else data.fill(255);
         if (transparent && !this.flattened && y === 0) data[3] = 0;
         return { data, width: w, height: h };
       },
@@ -181,7 +194,7 @@ section("pipeline: resizing");
   const big = await run({ width: 4_000, height: 3_000 }, { maxWidth: 500 });
   const steps = big.drawn.map((canvas) => canvas.created).join(" > ");
   check("a large reduction is done in halving steps: 4000 × 3000 goes through 2000, 1000 and 500 px", steps === "2000x1500 > 1000x750 > 500x375 > 500x375", steps);
-  check("every draw asks for high-quality smoothing", big.drawn.every((canvas) => canvas.calls.filter((call) => call[0] === "drawImage").every((call) => call.at(-1) === "high")));
+  check("every draw asks for high-quality smoothing", big.drawn.every((canvas) => canvas.calls.filter((call) => call[0] === "drawImage").every((call) => call.at(-2) === "high")));
   const first = big.drawn[0].calls.find((call) => call[0] === "drawImage");
   check("the first step reads the whole decoded image", first[1] === "decoded" && first.slice(2, 6).join() === "0,0,4000,3000");
   check("the intermediate canvases are emptied as soon as they are no longer needed", big.drawn.slice(0, -1).every((canvas) => canvas.width === 0 && canvas.height === 0), big.drawn.map((canvas) => `${canvas.width}x${canvas.height}`).join(" "));
@@ -244,10 +257,21 @@ section("image editor: center crop, rotation, flips and resize stay in one local
   check("16:9 framing center-crops 75 px from both vertical edges", ratio.cropX === 0 && ratio.cropY === 75 && ratio.cropWidth === 800 && ratio.cropHeight === 450 && ratio.outputWidth === 800 && ratio.outputHeight === 450);
   const capped = edit.imageEditGeometry(800, 600, { ...edit.DEFAULT_IMAGE_EDIT, rotation: 90 }, 400, null);
   check("maximum width is applied after rotation, preserving its proportions", capped.outputWidth === 400 && capped.outputHeight === 533);
+  const standard4k = edit.imageEditGeometry(800, 600, { ...edit.DEFAULT_IMAGE_EDIT, upscaleTarget: "4k" });
+  check("opt-in standard resampling fits an 800 × 600 source within 3840 × 2160 without distorting its aspect", standard4k.outputWidth === 2880 && standard4k.outputHeight === 2160);
+  const cropBeforeUpscale = edit.imageEditGeometry(800, 600, { ...edit.DEFAULT_IMAGE_EDIT, cropAspect: "1:1", upscaleTarget: "1080p" });
+  check("the selected output bound is applied after square crop", cropBeforeUpscale.outputWidth === 1080 && cropBeforeUpscale.outputHeight === 1080);
   const { result, output } = await run({ width: 800, height: 600 }, { edit: { ...edit.DEFAULT_IMAGE_EDIT, cropAspect: "1:1", rotation: 90 } });
   check("the worker sends crop and rotation to one bounded 600 × 600 output canvas", result.outputWidth === 600 && result.outputHeight === 600 && output.created === "600x600" && result.resized === true);
   const matrixCall = output.calls.find((call) => call[0] === "setTransform");
   check("the worker applies the combined crop/rotation matrix before drawing source pixels", matrixCall?.slice(1).join() === "0,1,-1,0,600,-100", JSON.stringify(matrixCall));
+  const effects = await run({ width: 4, height: 4 }, { edit: { ...edit.DEFAULT_IMAGE_EDIT, brightness: 120, contrast: 90, saturation: 115, exposure: 1, sharpness: 40 } });
+  const effectDraw = effects.output.calls.find((call) => call[0] === "drawImage");
+  check("brightness, exposure, contrast and saturation are applied as an explicit canvas filter", effectDraw?.at(-1) === "brightness(2) contrast(0.9) saturate(1.15)", JSON.stringify(effectDraw));
+  check("sharpness uses a bounded pixel pass and reports the enhancing stage", effects.stages.includes("enhancing:edge sharpening") && effects.output.calls.some((call) => call[0] === "getImageData") && effects.output.calls.some((call) => call[0] === "putImageData"), JSON.stringify(effects.stages));
+  const sharpenedPixels = await run({ width: 4, height: 4, gradientPixels: true }, { edit: { ...edit.DEFAULT_IMAGE_EDIT, sharpness: 80 } });
+  const sharpenedTile = sharpenedPixels.output.calls.find((call) => call[0] === "putImageData");
+  check("unsharp mask changes a real synthetic edge sample while preserving image alpha", sharpenedTile?.[5]?.[(1 * 4 + 1) * 4] < 20 && sharpenedTile?.[5]?.[(1 * 4 + 1) * 4 + 3] === 255, String(sharpenedTile?.[5]?.[(1 * 4 + 1) * 4]));
 }
 
 section("pipeline: transparency");

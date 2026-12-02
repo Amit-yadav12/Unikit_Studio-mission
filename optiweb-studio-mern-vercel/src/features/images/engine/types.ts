@@ -130,7 +130,7 @@ export type JobFailureCode =
 
 export type JobFailure = { id: string; code: JobFailureCode; message: string; hint: string };
 
-export type JobStage = "queued" | "decoding" | "resizing" | "encoding";
+export type JobStage = "queued" | "decoding" | "resizing" | "enhancing" | "encoding";
 
 /** Page → worker. */
 export type WorkerRequest = { type: "run"; job: JobRequest };

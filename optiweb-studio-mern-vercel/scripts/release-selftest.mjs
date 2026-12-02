@@ -253,7 +253,7 @@ try {
   const imagePdfDoc = await PDFDocument.load(imagePdf.bytes);
   check(imagePdf.name.endsWith(".pdf") && imagePdfDoc.getPageCount() === 2, "two accepted image inputs become a valid two-page PDF");
 
-  await documentOperation("PDF to PowerPoint", pdfFile);
+  await documentOperation("PDF to PPTX · visual fidelity", pdfFile);
   const deckResult = await processDocument("PDF-to-PowerPoint conversion");
   check(deckResult.name.endsWith(".pptx"), "PDF conversion downloads a PowerPoint file");
   const deck = await JSZip.loadAsync(deckResult.bytes, { checkCRC32: true });
@@ -347,7 +347,7 @@ try {
   }, maximumQualityImages[0].toString("base64"));
   check(maximumDimensions.width >= 2_400 && maximumDimensions.height >= 3_100, `maximum-quality mode approaches 300 DPI within safe canvas limits: ${JSON.stringify(maximumDimensions)}`);
   await documentOperation("PowerPoint to PDF", { name: "editable-slides.pptx", mimeType: "application/vnd.openxmlformats-officedocument.presentationml.presentation", buffer: nativeDeckBytes });
-  await page.getByLabel("Smaller PDF").click();
+  await page.getByRole("radio", { name: /Smaller PDF Lower raster resolution/ }).click();
   const smallQualityPdf = await processDocument("smaller-file PowerPoint-to-PDF rendering");
   const smallQualityImages = await embeddedJpegs(smallQualityPdf.bytes);
   const smallDimensions = await page.evaluate(async (encoded) => {
@@ -379,6 +379,20 @@ try {
       await page.goto(base + path, { waitUntil: "domcontentloaded" });
       await page.waitForSelector("h1");
       check(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth), `${path} has no horizontal overflow at ${width}px`);
+      if (path === "/") {
+        await page.waitForFunction(() => getComputedStyle(document.querySelector(".tool-grid")).display === "grid");
+        const layout = await page.evaluate(() => {
+          const grid = document.querySelector(".tool-grid");
+          const cards = [...(grid?.querySelectorAll(":scope > .studio-tool") ?? [])];
+          const tops = cards.map((card) => card.getBoundingClientRect().top);
+          return { count: cards.length, columns: getComputedStyle(grid).gridTemplateColumns.split(" ").length, tops };
+        });
+        const expectedColumns = width <= 600 ? 1 : 2;
+        check(layout.count === 4 && layout.columns === expectedColumns, `landing toolkit keeps all four tools in ${expectedColumns} column${expectedColumns === 1 ? "" : "s"} at ${width}px (${JSON.stringify(layout)})`);
+        if (expectedColumns === 2) {
+          check(Math.abs(layout.tops[0] - layout.tops[1]) < 1 && Math.abs(layout.tops[2] - layout.tops[3]) < 1 && layout.tops[2] > layout.tops[0], `tool cards form two aligned rows (2 × 2) at ${width}px`);
+        }
+      }
     }
   }
   console.log(`\n${checks} elite release checks passed.`);

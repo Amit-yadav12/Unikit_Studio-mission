@@ -85,6 +85,11 @@ jobs:
         if: ${{ !cancelled() && steps.build.outcome == 'success' }}
         run: npm run test:dom
 
+      - name: Passport photo raster sizing and print-sheet layout
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        working-directory: optiweb-studio-mern-vercel
+        run: npm run test:passport
+
       - name: Website audit limits against a made-up site (no network)
         if: ${{ !cancelled() && steps.build.outcome == 'success' }}
         run: npm run test:audit

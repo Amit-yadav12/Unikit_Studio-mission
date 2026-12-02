@@ -181,6 +181,11 @@ async function optimize(count) {
 /* ============================================================== selection */
 section("selecting files: each one is checked from its contents, before anything is decoded");
 check("the screen renders with an empty queue and nothing to optimize", await waitFor(() => optimizeLabel() === "Optimize") && document.querySelector('[data-testid="queue"]') === null && dom.findButton("Optimize").disabled === true);
+await tap("Passport photos");
+await waitFor(() => document.querySelector("#passport-source") !== null);
+check("Passport & ID photo maker is an in-tool workspace with region, document, DPI and print-sheet controls", Boolean(document.querySelector("#passport-country") && document.querySelector("#passport-type") && document.querySelector("#passport-dpi") && document.querySelector("#passport-paper")) && text().includes("not official compliance"));
+await tap("Hide passport maker");
+check("the integrated passport workspace collapses without adding a top-level tool", document.querySelector("#passport-source") === null && dom.buttonLabels().includes("Passport photos"));
 chooseFiles([photo, flat, alpha, fake, spinner, bomb]);
 await settled();
 {
@@ -336,12 +341,20 @@ setValue("#quality", "61");
   await tap("Keep format");
   const same = await optimize(3);
   check("\"Keep format\" asks for each file's own format", same.map((job) => job.request.candidates[0].format).join() === "jpeg,png,png" && same.every((job) => job.request.maxWidth === null));
+  check("the editor exposes brightness, contrast, saturation, exposure, sharpness, and explicit non-AI output bounds", ["#image-brightness", "#image-contrast", "#image-saturation", "#image-exposure", "#image-sharpness", "#image-upscale-target"].every((selector) => document.querySelector(selector)));
+  check("the interface does not mislabel standard resizing as AI or imply segmentation is available", text().includes("AI models are not enabled in this build") && /segmentation model is bundled/i.test(text()));
   setSelect("#image-crop-ratio", "1:1");
   setSelect("#image-rotation", "90");
   setCheckbox('input[type="checkbox"]', true);
+  setValue("#image-brightness", "125");
   const edited = await optimize(3);
-  check("crop, rotation and flip reach the in-tab engine as explicit settings", edited.every((job) => job.request.edit?.cropAspect === "1:1" && job.request.edit.rotation === 90 && job.request.edit.flipHorizontal), JSON.stringify(edited[0].request.edit));
+  check("crop, rotation, brightness and flip reach the in-tab engine as explicit settings", edited.every((job) => job.request.edit?.cropAspect === "1:1" && job.request.edit.rotation === 90 && job.request.edit.flipHorizontal && job.request.edit.brightness === 125), JSON.stringify(edited[0].request.edit));
   check("square cropping reports equal output sides for photos of different original aspect ratios", ["600 × 600", "400 × 400", "200 × 200"].every((dimension) => resultRows().some((row) => row.dimensions === dimension)), JSON.stringify(resultRows().map((row) => row.dimensions)));
+  await tap("Undo");
+  check("undo restores the previous brightness setting", document.querySelector("#image-brightness").value === "100");
+  await tap("Redo");
+  check("redo restores the edited brightness setting", document.querySelector("#image-brightness").value === "125");
+  setValue("#image-brightness", "100");
   setSelect("#image-crop-ratio", "original");
   setSelect("#image-rotation", "0");
   setCheckbox('input[type="checkbox"]', false);
