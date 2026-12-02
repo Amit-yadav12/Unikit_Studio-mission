@@ -1,6 +1,7 @@
 /** Document-only limits. These do not alter the image optimizer or its 50 MB ZIP cap. */
 export const MAX_DOCUMENT_BYTES = 15 * 1024 * 1024;
 export const MAX_DOCUMENT_ARCHIVE_BYTES = 50 * 1024 * 1024;
+export const MAX_PDF_TEXT_BYTES = 20 * 1024 * 1024;
 export const MAX_PPTX_ENTRIES = 4_000;
 export const MAX_PPTX_ENTRY_BYTES = 32 * 1024 * 1024;
 export const MAX_PPTX_EXPANDED_BYTES = 128 * 1024 * 1024;
@@ -29,6 +30,7 @@ export type DocumentOperation =
   | "pdf-to-images"
   | "images-to-pdf"
   | "pdf-to-pptx"
+  | "pdf-to-text"
   | "compress-pptx"
   | "pptx-to-pdf";
 

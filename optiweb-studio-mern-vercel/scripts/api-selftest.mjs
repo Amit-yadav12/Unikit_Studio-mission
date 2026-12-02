@@ -41,6 +41,7 @@ if (!existsSync("dist/index.html")) {
 
 const api = await startApi();
 const { SECURITY_HEADERS, CONTENT_SECURITY_POLICY } = await import("../src/server/config/securityHeaders.ts");
+const { describeNonJsonResponse } = await import("../src/lib/api-problem.ts");
 
 /** Every response of the run, to check afterwards what all of them have in common. */
 const seen = [];
@@ -54,6 +55,15 @@ async function call(path, { ip = "198.51.100.1", headers = {}, ...init } = {}) {
 const nextClient = () => `198.51.100.${(client += 1) + 10}`;
 const json = (body) => ({ method: "POST", headers: { "content-type": "application/json" }, body: typeof body === "string" ? body : JSON.stringify(body) });
 const errorCode = (response) => response.json?.error?.code ?? null;
+
+/* ------------------------------------------------------- API host failures */
+section("non-JSON server errors: actionable diagnosis");
+{
+  const failure = describeNonJsonResponse(500, "trace-123");
+  check("a non-JSON 5xx explains that the host did not return the API envelope", failure.message.includes("HTTP 500") && /host did not return the API's JSON/.test(failure.hint));
+  check("the troubleshooting hint preserves the request reference and points to function logs", failure.hint.includes("trace-123") && /serverless function logs/.test(failure.hint));
+  check("a non-JSON 404 retains the distinct missing-function explanation", /not available on this site/.test(describeNonJsonResponse(404, null).message));
+}
 
 /* ------------------------------------------------------------------ health */
 section("health: what this deployment is");

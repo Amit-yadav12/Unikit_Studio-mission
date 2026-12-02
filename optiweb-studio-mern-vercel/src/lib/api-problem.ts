@@ -16,6 +16,15 @@ export function describeNonJsonResponse(status: number, requestId: string | null
       hint: "The request did not reach the API: the host answered with its own \"not found\" page. This usually means the site is running a deployment without its server function. The image, font and asset tools are not affected, because they run in this browser. If you manage this site, put the current build into production.",
     };
   }
+  if (status >= 500) {
+    return {
+      code: "bad_response",
+      message: `The audit service could not complete this request (HTTP ${status}).`,
+      hint: requestId
+        ? `The host did not return the API's JSON error response. Reference ${requestId}. Retry once; if this keeps happening, the site administrator should check the serverless function logs.`
+        : "The host did not return the API's JSON error response. Retry once; if this keeps happening, the site administrator should check the serverless function logs.",
+    };
+  }
   return {
     code: "bad_response",
     message: `The audit service returned a response that is not JSON (HTTP ${status}).`,

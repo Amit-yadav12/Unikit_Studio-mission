@@ -253,6 +253,18 @@ try {
   const imagePdfDoc = await PDFDocument.load(imagePdf.bytes);
   check(imagePdf.name.endsWith(".pdf") && imagePdfDoc.getPageCount() === 2, "two accepted image inputs become a valid two-page PDF");
 
+  await documentOperation("Extract PDF text", pdfFile);
+  const textExport = await processDocument("PDF text extraction");
+  const extractedText = textExport.bytes.toString("utf8");
+  check(textExport.name.endsWith("-text.txt") && extractedText.includes("--- Page 1 ---") && extractedText.includes("Release test page 1") && extractedText.includes("--- Page 2 ---") && extractedText.includes("Release test page 2"), "PDF text export is a real UTF-8 text file with selectable text and page boundaries");
+  check((await page.locator("body").innerText()).includes("order exposed by the PDF text layer"), "text export explains that it preserves extracted text, not page layout");
+
+  await documentOperation("Extract PDF text", scannedPdfFile);
+  await page.getByRole("button", { name: "Process in browser", exact: true }).click();
+  const noOcrAlert = page.getByRole("alert");
+  await noOcrAlert.waitFor({ state: "visible" });
+  check((await noOcrAlert.innerText()).includes("No selectable text was found") && (await noOcrAlert.innerText()).includes("OCR is not available"), "image-only scanned PDFs are refused with an honest no-OCR explanation");
+
   await documentOperation("PDF to PPTX · visual fidelity", pdfFile);
   const deckResult = await processDocument("PDF-to-PowerPoint conversion");
   check(deckResult.name.endsWith(".pptx"), "PDF conversion downloads a PowerPoint file");
@@ -379,6 +391,28 @@ try {
       await page.goto(base + path, { waitUntil: "domcontentloaded" });
       await page.waitForSelector("h1");
       check(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth), `${path} has no horizontal overflow at ${width}px`);
+      if (path === "/app/images") {
+        await page.getByRole("button", { name: /Resize & edit/ }).click();
+        await page.locator("#image-upscale-target").waitFor();
+        const fields = await page.evaluate(() => {
+          const control = (id) => document.getElementById(id);
+          const wrapper = (id) => control(id).closest("div.min-w-0.flex.flex-col");
+          const grid = control("image-upscale-target").closest(".animate-fade-up");
+          return { columns: getComputedStyle(grid).gridTemplateColumns.split(" ").length, gridWidth: grid.getBoundingClientRect().width, widths: [wrapper("image-upscale-target").getBoundingClientRect().width, wrapper("image-crop-ratio").getBoundingClientRect().width], controls: [control("image-upscale-target").getBoundingClientRect().width, control("image-crop-ratio").getBoundingClientRect().width] };
+        });
+        const expectedColumns = fields.gridWidth >= 672 ? 2 : 1;
+        check(fields.columns === expectedColumns && fields.widths.every((fieldWidth) => fieldWidth > 0) && Math.abs(fields.widths[0] - fields.widths[1]) < 1, `image resize controls stay readable in ${expectedColumns} column${expectedColumns === 1 ? "" : "s"} at ${width}px (${JSON.stringify(fields)})`);
+      }
+      if (path === "/app/documents") {
+        const operations = await page.evaluate(() => {
+          const buttons = [...document.querySelectorAll("button[aria-pressed]")];
+          const grid = buttons[0]?.parentElement;
+          return { count: buttons.length, columns: getComputedStyle(grid).gridTemplateColumns.split(" ").length, tops: buttons.map((button) => button.getBoundingClientRect().top) };
+        });
+        const expectedColumns = width >= 1024 ? 3 : width >= 640 ? 2 : 1;
+        check(operations.count === 9 && operations.columns === expectedColumns, `documents studio exposes all nine tools in ${expectedColumns} responsive column${expectedColumns === 1 ? "" : "s"} at ${width}px`);
+        if (width >= 1024) check(operations.tops[0] === operations.tops[1] && operations.tops[1] === operations.tops[2] && operations.tops[3] === operations.tops[4] && operations.tops[4] === operations.tops[5] && operations.tops[6] === operations.tops[7] && operations.tops[7] === operations.tops[8], "all nine document tools fill three complete aligned rows at desktop widths");
+      }
       if (path === "/") {
         await page.waitForFunction(() => getComputedStyle(document.querySelector(".tool-grid")).display === "grid");
         const layout = await page.evaluate(() => {
