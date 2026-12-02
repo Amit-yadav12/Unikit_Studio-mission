@@ -29,6 +29,7 @@ const SUITES = [
   { name: "ui", script: "test:ui", what: "result model: sizes, savings, kept originals, totals" },
   { name: "documents", script: "test:documents", what: "PDF processor and Studio UI workflows, PPTX package/optimization guards and generated visual slides" },
   { name: "dom", script: "test:dom", what: "Image Optimizer screen in a DOM" },
+  { name: "passport", script: "test:passport", what: "local passport-photo raster sizing, manual crop and print-sheet layout" },
   { name: "audit", script: "test:audit", what: "website audit against a made-up site" },
   { name: "api", script: "test:api", what: "HTTP contract of the server", needsBuild: true },
   { name: "security", script: "test:security", what: "source, dependencies, headers and build", needsBuild: true },

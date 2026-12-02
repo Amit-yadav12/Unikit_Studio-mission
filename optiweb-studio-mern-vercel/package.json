@@ -22,6 +22,7 @@
     "test:ui": "node --import tsx scripts/ui-outcome-selftest.mjs",
     "test:documents": "node --import tsx scripts/documents-selftest.mjs && node --import tsx scripts/documents-ui-selftest.mjs",
     "test:dom": "node --import tsx scripts/optimizer-dom-selftest.mjs",
+    "test:passport": "node --import tsx scripts/passport-selftest.mjs",
     "test:audit": "node --import tsx scripts/audit-selftest.mjs",
     "test:api": "node --import tsx scripts/api-selftest.mjs",
     "test:security": "node --import tsx scripts/security-probe.mjs",

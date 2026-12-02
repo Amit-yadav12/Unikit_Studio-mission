@@ -1,5 +1,5 @@
 /**
- * Decode → resize → encode, for one image.
+ * Decode → local edits/resizing → encode, for one image.
  *
  * This is the whole of the image processing. It runs inside the page's own
  * Web Worker (or on the page itself in a browser without worker canvases) and
@@ -242,10 +242,55 @@ function renderEdited(
   }
   ctx.imageSmoothingEnabled = true;
   ctx.imageSmoothingQuality = "high";
+  const brightness = Math.max(0, Math.min(2, edit.brightness / 100 * 2 ** edit.exposure));
+  const contrast = Math.max(0, Math.min(2, edit.contrast / 100));
+  const saturation = Math.max(0, Math.min(2, edit.saturation / 100));
+  ctx.filter = `brightness(${brightness}) contrast(${contrast}) saturate(${saturation})`;
   ctx.setTransform(...imageEditMatrix(decoded.width, decoded.height, orientation, edit, geometry));
   ctx.drawImage(decoded.image, 0, 0, decoded.width, decoded.height);
   ctx.setTransform(1, 0, 0, 1, 0, 0);
+  ctx.filter = "none";
   return { canvas, ctx };
+}
+
+/** Bounded-memory unsharp mask. A rolling source-row halo prevents seams between tiles. */
+function sharpenCanvas(ctx: AnyContext, width: number, height: number, amount: number, cancelled: () => boolean): void {
+  if (amount <= 0) return;
+  const strength = Math.min(1.5, amount / 100 * 1.5);
+  const rowsPerTile = Math.max(1, Math.floor(1_000_000 / width));
+  const stride = width * 4;
+  let previousRow: Uint8ClampedArray | null = null;
+  for (let y = 0; y < height; y += rowsPerTile) {
+    if (cancelled()) throw new JobError("cancelled", "Cancelled.", "");
+    const rows = Math.min(rowsPerTile, height - y);
+    const readRows = Math.min(height - y, rows + (y + rows < height ? 1 : 0));
+    const input = ctx.getImageData(0, y, width, readRows);
+    const sourceRows: number = readRows + (previousRow ? 1 : 0);
+    const source: Uint8ClampedArray = new Uint8ClampedArray(sourceRows * stride);
+    if (previousRow) source.set(previousRow, 0);
+    source.set(input.data, previousRow ? stride : 0);
+    const firstOutputRow: number = previousRow ? 1 : 0;
+    const output = ctx.createImageData(width, rows);
+    const channel = (row: number, x: number, c: number) => source[row * stride + x * 4 + c];
+    for (let row = 0; row < rows; row += 1) {
+      const centerRow = firstOutputRow + row;
+      const up = Math.max(0, centerRow - 1);
+      const down = Math.min(sourceRows - 1, centerRow + 1);
+      for (let x = 0; x < width; x += 1) {
+        const left = Math.max(0, x - 1);
+        const right = Math.min(width - 1, x + 1);
+        for (let c = 0; c < 3; c += 1) {
+          const center = channel(centerRow, x, c);
+          const blur = (channel(up, left, c) + channel(up, x, c) + channel(up, right, c) + channel(centerRow, left, c) + center + channel(centerRow, right, c) + channel(down, left, c) + channel(down, x, c) + channel(down, right, c)) / 9;
+          output.data[row * stride + x * 4 + c] = center + strength * (center - blur);
+        }
+        output.data[row * stride + x * 4 + 3] = channel(centerRow, x, 3);
+      }
+    }
+    const savedStart: number = (firstOutputRow + rows - 1) * stride;
+    previousRow = source.slice(savedStart, savedStart + stride);
+    ctx.putImageData(output, 0, y);
+  }
 }
 
 /** True when any pixel is not fully opaque. Reads the canvas in strips, and stops at the first such pixel. */
@@ -373,7 +418,7 @@ export async function runJob(job: JobRequest, backend: Backend, hooks: Hooks): P
     const target = { width: geometry.outputWidth, height: geometry.outputHeight, resized: geometry.changed };
 
     hooks.stage(target.resized ? "resizing" : "encoding");
-    const isEdited = edit.rotation !== 0 || edit.flipHorizontal || edit.flipVertical || edit.cropAspect !== "original";
+    const isEdited = edit.rotation !== 0 || edit.flipHorizontal || edit.flipVertical || edit.cropAspect !== "original" || edit.brightness !== 100 || edit.contrast !== 100 || edit.saturation !== 100 || edit.exposure !== 0 || edit.sharpness !== 0 || edit.upscaleTarget !== "none";
     const drawn = isEdited
       ? renderEdited(backend, decoded, orientation, edit, geometry)
       : render(backend, decoded, orientation, target.width, target.height);
@@ -381,6 +426,15 @@ export async function runJob(job: JobRequest, backend: Backend, hooks: Hooks): P
     const ctx = drawn.ctx;
     decoded.release();
     stop();
+    if (edit.sharpness > 0) {
+      hooks.stage("enhancing", "edge sharpening");
+      try {
+        sharpenCanvas(ctx, target.width, target.height, edit.sharpness, hooks.cancelled);
+      } catch (error) {
+        if (error instanceof JobError) throw error;
+        throw new JobError("canvas_too_large", "This browser ran out of image memory while applying sharpness.", "Lower the sharpness or output resolution, close other tabs, and try again.");
+      }
+    }
 
     const transparent = job.source.mayHaveAlpha ? usesTransparency(ctx, target.width, target.height) : null;
     let flattened = false;

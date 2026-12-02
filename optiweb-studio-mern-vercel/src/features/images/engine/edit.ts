@@ -1,11 +1,19 @@
 import { targetSize } from "./plan";
 
 export type CropAspect = "original" | "1:1" | "4:3" | "3:2" | "16:9" | "3:4" | "2:3" | "9:16";
+export type UpscaleTarget = "none" | "1080p" | "1440p" | "4k";
+
 export type ImageEditSettings = {
   rotation: 0 | 90 | 180 | 270;
   flipHorizontal: boolean;
   flipVertical: boolean;
   cropAspect: CropAspect;
+  brightness: number;
+  contrast: number;
+  saturation: number;
+  exposure: number;
+  sharpness: number;
+  upscaleTarget: UpscaleTarget;
 };
 
 export const DEFAULT_IMAGE_EDIT: ImageEditSettings = {
@@ -13,6 +21,18 @@ export const DEFAULT_IMAGE_EDIT: ImageEditSettings = {
   flipHorizontal: false,
   flipVertical: false,
   cropAspect: "original",
+  brightness: 100,
+  contrast: 100,
+  saturation: 100,
+  exposure: 0,
+  sharpness: 0,
+  upscaleTarget: "none",
+};
+
+const UPSCALE_BOUNDS: Record<Exclude<UpscaleTarget, "none">, { width: number; height: number }> = {
+  "1080p": { width: 1920, height: 1080 },
+  "1440p": { width: 2560, height: 1440 },
+  "4k": { width: 3840, height: 2160 },
 };
 
 const ASPECT_RATIO: Record<Exclude<CropAspect, "original">, number> = {
@@ -65,10 +85,22 @@ export function imageEditGeometry(
       cropY = (rotatedHeight - cropHeight) / 2;
     }
   }
-  const output = targetSize(cropWidth, cropHeight, maxWidth, maxHeight);
-  const outputWidth = Math.max(1, Math.round(output.width));
-  const outputHeight = Math.max(1, Math.round(output.height));
-  const changed = edit.rotation !== 0 || edit.flipHorizontal || edit.flipVertical || edit.cropAspect !== "original" || output.resized;
+  let outputWidth: number;
+  let outputHeight: number;
+  if (edit.upscaleTarget !== "none") {
+    const bound = UPSCALE_BOUNDS[edit.upscaleTarget];
+    const widthLimit = maxWidth === null ? bound.width : Math.min(bound.width, maxWidth);
+    const heightLimit = maxHeight === null ? bound.height : Math.min(bound.height, maxHeight);
+    const scale = Math.min(widthLimit / cropWidth, heightLimit / cropHeight);
+    outputWidth = Math.max(1, Math.round(cropWidth * scale));
+    outputHeight = Math.max(1, Math.round(cropHeight * scale));
+  } else {
+    const output = targetSize(cropWidth, cropHeight, maxWidth, maxHeight);
+    outputWidth = Math.max(1, Math.round(output.width));
+    outputHeight = Math.max(1, Math.round(output.height));
+  }
+  const changed = edit.rotation !== 0 || edit.flipHorizontal || edit.flipVertical || edit.cropAspect !== "original" || outputWidth !== cropWidth || outputHeight !== cropHeight ||
+    edit.brightness !== 100 || edit.contrast !== 100 || edit.saturation !== 100 || edit.exposure !== 0 || edit.sharpness !== 0;
   return { rotatedWidth, rotatedHeight, cropX, cropY, cropWidth, cropHeight, outputWidth, outputHeight, changed };
 }
 

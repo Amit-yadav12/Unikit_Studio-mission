@@ -35,6 +35,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import JSZip from "jszip";
+import { PDFDocument } from "pdf-lib";
 import { launchBrowser } from "./lib/browser.mjs";
 import { explainHosts } from "./lib/browser-netlog.mjs";
 import { startRecordingProxy } from "./lib/recording-proxy.mjs";
@@ -641,20 +642,29 @@ try {
   check("with both limits, the tighter one decides: 800 × 600 inside 600 × 300 is 400 × 300", table.find((entry) => entry.name === "photo-800x600.jpg").dimensions === "400 × 300", JSON.stringify(table.map((entry) => entry.dimensions)));
   await setInput(tab, "#maxWidth", "");
   await setInput(tab, "#maxHeight", "");
-  await startOver(tab);
   await clickButton(tab, "Resize & edit");
   check("the editor exposes centered crop, rotation and flip controls", await tab.evaluate(() => Boolean(document.querySelector("#image-crop-ratio") && document.querySelector("#image-rotation") && [...document.querySelectorAll("fieldset label")].some((label) => label.textContent.includes("Horizontal")))));
   await setSelect(tab, "#image-crop-ratio", "2:3");
   await setSelect(tab, "#image-rotation", "90");
   await tab.evaluate(() => [...document.querySelectorAll("fieldset label")].find((label) => label.textContent.includes("Horizontal"))?.querySelector("input")?.click());
-  await selectFiles(tab, [fixturePath("photo-800x600.jpg")]);
   await optimize(tab);
   table = await results(tab);
   const editedRow = table.find((entry) => entry.name === "photo-800x600.jpg");
   const editedFile = await saveRow(tab, editedRow.output);
   const editedHeader = readImageHeader(new Uint8Array(editedFile.bytes));
-  check("a 2:3 center crop, clockwise turn and horizontal flip produce a real 600 × 400 image", editedRow.dimensions === "600 × 400" && editedHeader.width === 600 && editedHeader.height === 400 && Boolean(readImageHeader(new Uint8Array(editedFile.bytes))), `${editedRow.dimensions}; ${editedHeader.width}×${editedHeader.height}`);
+  check("a 2:3 center crop on the rotated portrait frame plus horizontal flip produces a real 533 × 800 image", editedRow.dimensions === "533 × 800" && editedHeader.width === 533 && editedHeader.height === 800 && Boolean(readImageHeader(new Uint8Array(editedFile.bytes))), `${editedRow.dimensions}; ${editedHeader.width}×${editedHeader.height}`);
   check("the image-edit output download is local and names the actual result", editedFile.url.startsWith("blob:") && editedFile.filename === editedRow.output, editedFile.filename);
+  await setSelect(tab, "#image-crop-ratio", "original");
+  await setSelect(tab, "#image-rotation", "0");
+  await tab.evaluate(() => [...document.querySelectorAll("fieldset label")].find((label) => label.textContent.includes("Horizontal"))?.querySelector("input")?.click());
+  await setSelect(tab, "#image-upscale-target", "4k");
+  await optimize(tab);
+  table = await results(tab);
+  const standardEnlargement = table.find((entry) => entry.name === "photo-800x600.jpg");
+  const standardFile = await saveRow(tab, standardEnlargement.output);
+  const standardHeader = readImageHeader(new Uint8Array(standardFile.bytes));
+  check("the explicitly labeled non-AI 4K-bound resize creates a real aspect-preserved 2880 × 2160 output", standardEnlargement.dimensions === "2,880 × 2,160" && standardHeader?.format === "webp" && standardHeader.width === 2880 && standardHeader.height === 2160 && await tab.evaluate(() => document.body.innerText.includes("Ordinary browser resampling")), `${standardEnlargement.dimensions}; ${standardHeader.width}×${standardHeader.height}`);
+  await setSelect(tab, "#image-upscale-target", "none");
 
   /* ======================================================================= */
   section("P12a · A ZIP of the results is built in the tab");
@@ -670,6 +680,32 @@ try {
   const zipTraffic = onlyStaticGets(proxy.since(zipMark));
   check("building it sent nothing: at most the ZIP library was fetched from this origin", zipTraffic.ok && proxy.since(zipMark).every((entry) => entry.bodyBytes === 0), zipTraffic.detail);
 
+  /* ======================================================================= */
+  section("P9a · Passport photo and print sheets stay local and use real physical page sizes");
+  await clickButton(tab, "Passport photos");
+  await tab.waitForSelector("#passport-source");
+  const passportMark = proxy.mark();
+  await clickButton(tab, "Create photo & print sheet locally");
+  await tab.waitForFunction(() => Number(document.querySelector('[data-testid="passport-downloads"]')?.getAttribute("data-generation") ?? 0) > 0, { timeout: 30_000 });
+  await tab.waitForFunction(() => document.body.innerText.includes("Photo raster: 413 × 531 px"), { timeout: 30_000 });
+  const passportImage = await download(() => clickButton(tab, "Download individual PNG"));
+  const passportHeader = readImageHeader(new Uint8Array(passportImage.bytes));
+  check("the passport output is a valid 413 × 531 PNG for 35 × 45 mm at 300 DPI", passportImage.filename.endsWith(".png") && passportHeader?.format === "png" && passportHeader.width === 413 && passportHeader.height === 531, `${passportImage.filename} ${passportHeader?.width}×${passportHeader?.height}`);
+  const a4File = await download(() => clickButton(tab, "Download A4 print sheet PDF"));
+  const a4Document = await PDFDocument.load(a4File.bytes);
+  const a4Box = a4Document.getPages()[0].getMediaBox();
+  check("the A4 print sheet is a valid one-page PDF with exact A4 physical dimensions", a4File.filename.endsWith(".pdf") && a4Document.getPageCount() === 1 && Math.abs(a4Box.width - 210 * 72 / 25.4) < 0.1 && Math.abs(a4Box.height - 297 * 72 / 25.4) < 0.1, `${a4Box.width}×${a4Box.height} pt`);
+  const firstGeneration = await tab.$eval('[data-testid="passport-downloads"]', (element) => Number(element.getAttribute("data-generation")));
+  await setSelect(tab, "#passport-paper", "4x6");
+  await clickButton(tab, "Create photo & print sheet locally");
+  await tab.waitForFunction((previous) => Number(document.querySelector('[data-testid="passport-downloads"]')?.getAttribute("data-generation") ?? 0) > previous, { timeout: 30_000 }, firstGeneration);
+  await tab.waitForFunction(() => document.body.innerText.includes("Photo raster: 413 × 531 px"), { timeout: 30_000 });
+  const fourBySixFile = await download(() => clickButton(tab, "Download 4X6 print sheet PDF"));
+  const fourBySixPdf = await PDFDocument.load(fourBySixFile.bytes);
+  const fourBySixBox = fourBySixPdf.getPages()[0].getMediaBox();
+  check("the 4 × 6 print sheet paginates eight copies into two exact 288 × 432 pt pages", fourBySixPdf.getPageCount() === 2 && fourBySixPdf.getPages().every((page) => page.getMediaBox().width === 288 && page.getMediaBox().height === 432), `${fourBySixPdf.getPageCount()} pages, ${fourBySixBox.width}×${fourBySixBox.height} pt`);
+  const passportTraffic = proxy.since(passportMark);
+  check("passport image and print-sheet generation send no image bytes to a server", passportTraffic.every((entry) => entry.bodyBytes === 0), passportTraffic.map((entry) => `${entry.method} ${entry.url} ${entry.bodyBytes} B`).join("; "));
   /* ======================================================================= */
   section("P10 · A batch can be cancelled, runs with bounded concurrency, and recovers");
   await startOver(tab);
@@ -745,7 +781,7 @@ try {
   table = await results(tab);
   check("after a cancel, the whole queue runs again to completion", rows.every((entry) => entry.status === "done") && table.length === 5 && table.every((entry) => entry.dimensions === "400 × 300"), JSON.stringify(rows.map((entry) => entry.status)));
   await setInput(tab, "#maxWidth", "");
-  await clickButton(tab, "Hide size limits");
+  await clickButton(tab, "Hide resize & edit");
 
   /* ======================================================================= */
   section("P11 · Nothing is left behind");
@@ -802,7 +838,9 @@ try {
   check("the stylesheet stays in live memory, with no sessionStorage or localStorage record", await tab.evaluate(() => Object.keys(sessionStorage).length === 0 && Object.keys(localStorage).length === 0));
 
   section("P12c · Asset Analyzer: files are read in the tab");
-  await tab.click('a[href="/app/assets"]');
+  await tab.click('a[href="/app/audit"]');
+  await tab.waitForFunction(() => document.body.innerText.includes("Website audit"));
+  await choose(tab, "Website Health sections", "Local asset analysis");
   await tab.waitForFunction(() => document.body.innerText.includes("Inspect files"));
   const assetMark = proxy.mark();
   const stylesheet = input("site.css", Buffer.from(css));

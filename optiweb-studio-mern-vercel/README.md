@@ -72,15 +72,30 @@ tab and optimize an image.
   - *No-regression*: as best-effort, but when no result is smaller than the
     original, the original file is kept unchanged. A result is never larger.
 - **Quality** 30 to 100. **Maximum width and height** 16 to 16,000 px.
-  Proportions are kept and an image is never enlarged.
+  Proportions are kept. An opt-in standard resize can fit within HD, QHD or 4K
+  bounds and may enlarge pixels, but it is ordinary browser resampling—not AI
+  and not recovery of missing detail.
 - **Framing and orientation:** optional centered crops at original, 1:1, 4:3,
   3:2, 16:9, 3:4, 2:3 or 9:16; clockwise quarter-turn rotation; horizontal and
   vertical flips. These edits run in the existing local image worker before
   resizing and encoding. Crop placement is centered; a free-position crop box
   is not provided.
-- **Background removal:** not offered in this build. No segmentation model is
-  bundled, so the app does not simulate cutouts with a color filter or upload
-  photos to a removal service.
+- **Pixel adjustments:** brightness, contrast, saturation, exposure-style
+  brightness, and a bounded-memory unsharp mask are available locally in the
+  worker. Exposure is a display-space approximation; sharpening can create
+  halos and does not recover lost detail. Undo/redo/reset and the existing
+  before/after result comparison is available when source and output aspect ratios match.
+- **Passport & ID photo maker:** available inside Image Optimizer for images
+  already in its queue. Region/document sizes are editable, unverified starter
+  values—not official rules. It provides manual crop positioning and transparent,
+  solid, custom-colour or locally uploaded canvas fills behind transparent source
+  pixels (opaque backgrounds are not removed), DPI-derived PNG/JPEG/WebP output,
+  and A4/4×6 PDF sheets with exact physical dimensions. It has no face
+  detector, automatic headroom measurement, or compliance certification.
+- **AI enhancement and background removal:** not offered in this build. No
+  super-resolution or segmentation model is bundled. The app does not label
+  standard scaling or sharpening as AI, simulate cutouts with color filters,
+  or upload photos to a removal service.
 - **Exact application targets** (not guarantees about a device or host):
   - 5 MB per image; 5 images per batch; 20 MB aggregate input;
   - 24 MP decoded pixels per image, checked from the header before decoding;
@@ -161,14 +176,15 @@ npm test -- unit api     # only the named suites
 | pipeline | `npm run test:pipeline` | The steps of the image pipeline and the engine's scheduling, cancelling and fallback |
 | ui | `npm run test:ui` | The result model: sizes, savings, kept originals, totals |
 | documents | `npm run test:documents` | PDF merge, page extraction/reordering, rotate/delete/split, signed-file refusal and mounted Studio UI/download flows; lossless PPTX rewrite, package size/signature checks, archive expansion guards, OOXML validation and generated visual slides |
-| dom | `npm run test:dom` | The Image Optimizer screen in a simulated DOM, including ZIP size and memory caps |
+| dom | `npm run test:dom` | The Image Optimizer screen in a simulated DOM, including edit controls, passport workspace, ZIP size and memory caps |
+| passport | `npm run test:passport` | Raster dimensions from mm/DPI, manual crop geometry and centered A4/4×6 page placement |
 | audit | `npm run test:audit` | The website audit and its limits against a made-up site, with no network |
 | api | `npm run test:api` | The HTTP contract: what is answered, what is refused, no cookies, no upload |
 | security | `npm run test:security` | Source, dependencies, headers and the build: nothing that could send, receive or keep a file |
 | function | `npm run test:function` | The Netlify function adapter |
 | a11y | `npm run test:a11y` | Every page rendered: headings, tab titles, landmarks, names, labels; colour contrast of the tokens |
 | release | `npm run test:release` | Exact capacity, ZIP cancellation and verification, no-storage/network proof, CSS 500 KB, analyzer batch size, mobile layouts |
-| browser | `npm run test:browser` | The production build in a real Chrome: files never leave the tab; real outputs, sizes, rotation, limits, cancel |
+| browser | `npm run test:browser` | The production build in a real Chrome: files never leave the tab; real outputs, dimensions, crop/rotation, passport PNG/PDF sheets, limits and cancellation |
 
 The browser suite needs Chrome or Chromium. It looks for `CHROME_PATH`, then an
 installed browser, then the `@sparticuz/chromium` package
