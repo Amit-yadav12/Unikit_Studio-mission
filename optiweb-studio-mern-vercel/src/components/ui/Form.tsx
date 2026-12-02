@@ -8,6 +8,7 @@ export function Field({
   error,
   children,
   trailing,
+  className = "",
 }: {
   label: string;
   htmlFor?: string;
@@ -15,11 +16,12 @@ export function Field({
   error?: string | null;
   children: ReactNode;
   trailing?: ReactNode;
+  className?: string;
 }) {
   return (
-    <div className="flex flex-col gap-1.5">
-      <div className="flex items-baseline justify-between gap-3">
-        <label htmlFor={htmlFor} className="text-xs font-medium text-ink">
+    <div className={`flex min-w-0 flex-col gap-1.5 ${className}`}>
+      <div className="flex min-w-0 items-baseline justify-between gap-3">
+        <label htmlFor={htmlFor} className="min-w-0 text-xs font-medium text-ink">
           {label}
         </label>
         {trailing}

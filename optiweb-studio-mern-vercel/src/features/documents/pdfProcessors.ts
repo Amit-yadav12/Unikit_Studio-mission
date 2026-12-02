@@ -6,6 +6,7 @@ import type { DocumentCompressionMode } from "./documentLimits";
 import {
   MAX_DOCUMENT_ARCHIVE_BYTES,
   MAX_IMAGE_PIXELS,
+  MAX_PDF_TEXT_BYTES,
   MAX_PDF_PAGES,
   MAX_PDF_RENDER_PAGES,
   TARGET_RASTER_EDGE,
@@ -40,6 +41,60 @@ async function loadPdf(file: File) {
     bytes.fill(0);
     if (error instanceof Error && /password/i.test(error.message)) throw new Error("Password-protected PDFs are not supported.");
     throw error;
+  }
+}
+
+export async function pdfToText(file: File, onProgress?: Progress) {
+  const start = performance.now();
+  const { bytes, task, doc } = await loadPdf(file);
+  const encoder = new TextEncoder();
+  const chunks: Uint8Array[] = [];
+  let outputBytes = 0;
+  let pagesWithText = 0;
+  const emptyPages: number[] = [];
+  const append = (text: string) => {
+    if (text.length > MAX_PDF_TEXT_BYTES) throw new Error("Extracted text exceeds the 20 MB output safety limit.");
+    const chunk = encoder.encode(text);
+    outputBytes += chunk.byteLength;
+    if (outputBytes > MAX_PDF_TEXT_BYTES) throw new Error("Extracted text exceeds the 20 MB output safety limit.");
+    chunks.push(chunk);
+  };
+  try {
+    for (let pageNo = 1; pageNo <= doc.numPages; pageNo += 1) {
+      const page = await doc.getPage(pageNo);
+      const content = await page.getTextContent();
+      let pageText = "";
+      for (const item of content.items) {
+        if (!("str" in item)) continue;
+        pageText += item.str;
+        if (item.hasEOL) pageText += "\n";
+        if (pageText.length > MAX_PDF_TEXT_BYTES) throw new Error("Extracted text exceeds the 20 MB output safety limit.");
+      }
+      if (pageText.trim()) pagesWithText += 1;
+      else emptyPages.push(pageNo);
+      append(`--- Page ${pageNo} ---\n`);
+      append(pageText);
+      append("\n\n");
+      page.cleanup();
+      onProgress?.(pageNo, doc.numPages, `Extracting text from page ${pageNo} of ${doc.numPages}`);
+    }
+    if (pagesWithText === 0) throw new Error("No selectable text was found. This PDF may contain scanned/image-only pages; OCR is not available in this tool.");
+    const output = new Uint8Array(outputBytes);
+    let offset = 0;
+    for (const chunk of chunks) { output.set(chunk, offset); offset += chunk.byteLength; chunk.fill(0); }
+    const result = makeResult(bytes.byteLength, output, `${safeBaseName(file.name)}-text.txt`, "text/plain;charset=utf-8", start, {
+      pagesOrSlides: doc.numPages,
+      notices: [
+        "Exports selectable text in the order exposed by the PDF text layer; page layout, images and typography are not reproduced.",
+        ...(emptyPages.length ? [`No selectable text was found on page${emptyPages.length === 1 ? "" : "s"} ${emptyPages.join(", ")}; scanned/image-only pages are not OCR'd.`] : []),
+      ],
+    });
+    output.fill(0);
+    return result;
+  } finally {
+    chunks.forEach((chunk) => chunk.fill(0));
+    await task.destroy().catch(() => undefined);
+    bytes.fill(0);
   }
 }
 

@@ -447,7 +447,7 @@ export function ImageOptimizer({ engine: suppliedEngine, limits: suppliedLimits,
       </Panel>
 
       {/* ------------------------------------------------------- configure */}
-      <Panel labelledBy="configure-panel">
+      <Panel labelledBy="configure-panel" className="@container">
         <PanelHeader
           id="configure-panel"
           title="2 · Configure output"
@@ -530,7 +530,7 @@ export function ImageOptimizer({ engine: suppliedEngine, limits: suppliedLimits,
           ) : null}
         </div>
         {showAdvanced ? (
-          <div className="animate-fade-up mt-5 grid gap-4 border-t border-line pt-5 sm:grid-cols-2">
+          <div className="animate-fade-up mt-5 grid gap-4 border-t border-line pt-5 @2xl:grid-cols-2">
             <Field label="Max width (px)" htmlFor="maxWidth" hint={`Optional, ${DIMENSION_MIN}–${DIMENSION_MAX.toLocaleString("en-US")}. Applied after crop and rotation; enlargement only happens when you explicitly choose a standard output size.`}>
               <Input id="maxWidth" inputMode="numeric" placeholder="e.g. 1920" value={maxWidth} onChange={(event) => setMaxWidth(event.target.value.replace(/[^\d]/g, "").slice(0, 5))} />
             </Field>
@@ -538,12 +538,12 @@ export function ImageOptimizer({ engine: suppliedEngine, limits: suppliedLimits,
               <Input id="maxHeight" inputMode="numeric" placeholder="e.g. 1080" value={maxHeight} onChange={(event) => setMaxHeight(event.target.value.replace(/[^\d]/g, "").slice(0, 5))} />
             </Field>
             <Field label="Standard output size (not AI)" htmlFor="image-upscale-target" hint="Ordinary browser resampling can enlarge pixels; it does not recover detail. Select a fitted canvas bound, not a promise of AI quality.">
-              <select id="image-upscale-target" value={edit.upscaleTarget} onChange={(event) => changeEdit({ upscaleTarget: event.target.value as UpscaleTarget })} className="h-10 w-full border border-line-strong bg-surface px-3 text-sm text-ink">
+              <select id="image-upscale-target" value={edit.upscaleTarget} onChange={(event) => changeEdit({ upscaleTarget: event.target.value as UpscaleTarget })} className="h-10 w-full min-w-0 border border-line-strong bg-surface px-3 text-sm text-ink">
                 <option value="none">Keep source size / only shrink</option><option value="1080p">Fit within 1920 × 1080</option><option value="1440p">Fit within 2560 × 1440</option><option value="4k">Fit within 3840 × 2160 (4K bounds)</option>
               </select>
             </Field>
             <Field label="Center crop ratio" htmlFor="image-crop-ratio" hint="Crops equally from the sides or top and bottom before resizing.">
-              <select id="image-crop-ratio" value={edit.cropAspect} onChange={(event) => changeEdit({ cropAspect: event.target.value as CropAspect })} className="h-10 w-full border border-line-strong bg-surface px-3 text-sm text-ink">
+              <select id="image-crop-ratio" value={edit.cropAspect} onChange={(event) => changeEdit({ cropAspect: event.target.value as CropAspect })} className="h-10 w-full min-w-0 border border-line-strong bg-surface px-3 text-sm text-ink">
                 <option value="original">Original framing</option><option value="1:1">Square · 1:1</option><option value="4:3">Landscape · 4:3</option><option value="3:2">Landscape · 3:2</option><option value="16:9">Landscape · 16:9</option><option value="3:4">Portrait · 3:4</option><option value="2:3">Portrait · 2:3</option><option value="9:16">Portrait · 9:16</option>
               </select>
             </Field>
@@ -552,27 +552,27 @@ export function ImageOptimizer({ engine: suppliedEngine, limits: suppliedLimits,
                 <option value={0}>No rotation</option><option value={90}>90° clockwise</option><option value={180}>180°</option><option value={270}>270° clockwise</option>
               </select>
             </Field>
-            <fieldset className="sm:col-span-2">
+            <fieldset className="@2xl:col-span-2">
               <legend className="mb-2 text-xs font-medium text-ink">Flip</legend>
               <div className="flex flex-wrap gap-4">
                 <label className="inline-flex items-center gap-2 text-sm text-ink"><input type="checkbox" checked={edit.flipHorizontal} onChange={(event) => changeEdit({ flipHorizontal: event.target.checked })} />Horizontal</label>
                 <label className="inline-flex items-center gap-2 text-sm text-ink"><input type="checkbox" checked={edit.flipVertical} onChange={(event) => changeEdit({ flipVertical: event.target.checked })} />Vertical</label>
               </div>
             </fieldset>
-            <div className="sm:col-span-2 grid gap-4 border-t border-line pt-4 sm:grid-cols-2">
+            <div className="@2xl:col-span-2 grid gap-4 border-t border-line pt-4 @2xl:grid-cols-2">
               <EditRange id="image-brightness" label="Brightness" value={edit.brightness} min={0} max={200} step={1} hint="100% is unchanged." onChange={(value) => changeEdit({ brightness: value })} />
               <EditRange id="image-contrast" label="Contrast" value={edit.contrast} min={0} max={200} step={1} hint="100% is unchanged." onChange={(value) => changeEdit({ contrast: value })} />
               <EditRange id="image-saturation" label="Saturation" value={edit.saturation} min={0} max={200} step={1} hint="100% is unchanged; 0% is grayscale." onChange={(value) => changeEdit({ saturation: value })} />
               <EditRange id="image-exposure" label="Exposure" value={edit.exposure} min={-3} max={3} step={0.1} display={`${edit.exposure.toFixed(1)} EV`} hint="A display-space brightness approximation, not RAW exposure recovery." onChange={(value) => changeEdit({ exposure: value })} />
               <EditRange id="image-sharpness" label="Sharpness" value={edit.sharpness} min={0} max={100} step={1} display={`${edit.sharpness}%`} hint="Local unsharp mask; it can create halos and does not restore lost detail." onChange={(value) => changeEdit({ sharpness: value })} />
             </div>
-            <div className="sm:col-span-2 flex flex-wrap items-center gap-2 border-t border-line pt-4">
+            <div className="@2xl:col-span-2 flex flex-wrap items-center gap-2 border-t border-line pt-4">
               <Button variant="secondary" size="sm" onClick={undoEdit} disabled={editHistoryIndex === 0} leading={<Undo2 className="size-3.5" aria-hidden />}>Undo</Button>
               <Button variant="secondary" size="sm" onClick={redoEdit} disabled={editHistoryIndex >= editHistoryRef.current.length - 1} leading={<Redo2 className="size-3.5" aria-hidden />}>Redo</Button>
               <Button variant="ghost" size="sm" onClick={() => changeEdit(DEFAULT_IMAGE_EDIT)}>Reset edits</Button>
               <p className="text-xs text-muted">Review includes a before/after comparison when the aspect ratio is unchanged.</p>
             </div>
-            <div className="sm:col-span-2 rounded-md border border-warn-border bg-warn-soft px-3 py-3 text-xs leading-relaxed text-muted">
+            <div className="@2xl:col-span-2 rounded-md border border-warn-border bg-warn-soft px-3 py-3 text-xs leading-relaxed text-muted">
               <strong className="text-ink">AI models are not enabled in this build.</strong> No genuine super-resolution or segmentation model is bundled. The standard resize and pixel edits above are not AI; no detail is invented and no image is uploaded as a fallback.
             </div>
           </div>

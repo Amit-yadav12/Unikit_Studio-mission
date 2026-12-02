@@ -104,7 +104,7 @@ const routes = {
   check("a linked page is not recursively crawled beyond the requested page limit", !three.pages.some((page) => page.url === `${ORIGIN}/deep`));
   check("a stylesheet shared by all three pages is requested once", count(requested, `${ORIGIN}/shared.css`) === 1 && three.pages[1].resourcesFound === 3 && three.pages[1].resourcesRequested === 2, `${count(requested, `${ORIGIN}/shared.css`)} requests`);
   check("every resource row names the page it was found on", three.resources.find((row) => row.url.endsWith("/a.png"))?.page === `${ORIGIN}/a` && three.resources.find((row) => row.url.endsWith("/shared.css"))?.page === `${ORIGIN}/`);
-  check("the report states its limits and that it is not a crawl or a browser session", three.coverage.javascriptRendered === false && three.coverage.limits.maxPages === 3 && three.coverage.limits.maxResourcesPerPage === 25 && three.coverage.limits.maxDocumentBytes === MB && three.coverage.limits.maxResourceBytes === MB && three.coverage.limits.maxTotalBytes === 24 * MB && three.coverage.limits.timeBudgetMs === 45_000 && three.coverage.limits.concurrency === 4 && /not a browser session or a crawl/.test(three.findings[0].title) && three.coverage.stoppedBy.length === 0, JSON.stringify(three.coverage.limits));
+  check("the report states its limits and that it is not a crawl or a browser session", three.coverage.javascriptRendered === false && three.coverage.limits.maxPages === 3 && three.coverage.limits.maxResourcesPerPage === 25 && three.coverage.limits.maxDocumentBytes === 5 * MB && three.coverage.limits.maxResourceBytes === 5 * MB && three.coverage.limits.maxTotalBytes === 24 * MB && three.coverage.limits.timeBudgetMs === 45_000 && three.coverage.limits.concurrency === 4 && /not a browser session or a crawl/.test(three.findings[0].title) && three.coverage.stoppedBy.length === 0, JSON.stringify(three.coverage.limits));
   check("axe-core reports static accessibility violations with targets and WCAG references", three.accessibility.engine === "axe-core" && three.accessibility.mode === "static-initial-html" && three.accessibility.pagesChecked === 3 && three.accessibility.violations.some((issue) => issue.id === "image-alt" && issue.targets.includes("img") && issue.wcag.includes("wcag111")) && three.accessibility.limitations.some((note) => /JavaScript|dynamically injected/.test(note)));
   check("findings are labelled as measured or heuristic, and field data is reported as unavailable", three.findings.every((finding) => typeof finding.heuristic === "boolean") && three.findings.some((finding) => /font-display/.test(finding.title) && finding.heuristic === false) && three.pagespeed.configured === false && three.pagespeed.lab === null && three.pagespeed.field === null);
   const many = await audit(fakeSite(routes), `${ORIGIN}/`, 9).catch((error) => error);
@@ -137,20 +137,30 @@ section("limits: resources per page, bytes per resource, bytes in total, request
   check("the rows keep document order", result.resources.slice(1).map((row) => row.url).join() === images.slice(0, 25).map((src) => `${ORIGIN}${src}`).join());
 }
 {
+  const twoMb = Buffer.alloc(2 * MB, 1);
+  const site = fakeSite({
+    [`${ORIGIN}/`]: { body: html("Large but allowed", '<link rel="preload" href="/bundle.bin">') },
+    [`${ORIGIN}/bundle.bin`]: { type: "application/octet-stream", body: twoMb },
+  });
+  const result = await audit(site, `${ORIGIN}/`, 0);
+  const bundle = result.resources.find((row) => row.url.endsWith("/bundle.bin"));
+  check("a 2 MB resource is fully inspected within the new 5 MB per-resource cap", bundle?.status === 200 && bundle.transferredBytes === twoMb.length && site.calls.find((call) => call.url.endsWith("/bundle.bin"))?.maxBytes === 5 * MB, JSON.stringify(bundle));
+}
+{
   const big = Buffer.alloc(600 * 1024, 1);
   const files = Array.from({ length: 8 }, (_, index) => `/big-${index}.bin`);
   const site = fakeSite({
     [`${ORIGIN}/`]: { body: html("Heavy", `<link rel="preload" href="/huge.bin">${files.map((src) => `<link rel="preload" href="${src}">`).join("")}`) },
-    [`${ORIGIN}/huge.bin`]: { type: "application/octet-stream", body: Buffer.alloc(1024 * 1024 + 1, 1) },
+    [`${ORIGIN}/huge.bin`]: { type: "application/octet-stream", body: Buffer.alloc(5 * MB + 1, 1) },
     ...Object.fromEntries(files.map((src) => [`${ORIGIN}${src}`, { type: "application/octet-stream", body: big }])),
   }, { delayMs: 5 });
-  // A 3 MB budget: the oversized file spends 1 MB of it, and three of the eight 600 KB files fit in the rest.
-  const result = await withBudgets({ bytes: 3 * MB }, () => audit(site, `${ORIGIN}/`, 0));
+  // A 7 MB budget: the oversized file spends its full 5 MB allowance, and three of the eight 600 KB files fit in the rest.
+  const result = await withBudgets({ bytes: 7 * MB }, () => audit(site, `${ORIGIN}/`, 0));
   const huge = result.resources.find((row) => row.url.endsWith("/huge.bin"));
   const skipped = result.resources.filter((row) => row.skipped === "total byte budget of the audit reached");
-  check("a resource above the per-resource limit is not read", huge?.skipped === "AUDIT_SIZE_LIMIT" && huge.transferredBytes === null, JSON.stringify(huge));
+  check("a resource above the 5 MB per-resource limit is not read", huge?.skipped === "AUDIT_SIZE_LIMIT" && huge.transferredBytes === null, JSON.stringify(huge));
   const read = result.resources.filter((row) => row.url.includes("/big-") && row.status === 200).length;
-  check("the audit never reads more than its total byte budget, and uses it as far as the files allow", result.totals.transferredBytes <= 3 * MB - (MB + 1) + 1 && read === 3, `${read} files, ${result.totals.transferredBytes} bytes`);
+  check("the audit never reads more than its total byte budget, and uses it as far as the files allow", result.totals.transferredBytes <= 7 * MB - (5 * MB + 1) + 1 && read === 3, `${read} files, ${result.totals.transferredBytes} bytes`);
   check("what did not fit is listed as skipped, with the reason, and the report says which limit stopped it", skipped.length === 5 && result.coverage.stoppedBy.includes("total byte budget"), `${skipped.length} skipped; ${result.coverage.stoppedBy.join(", ")}`);
   check("no request was allowed more bytes than the budget still held", site.calls.every((call) => call.maxBytes <= limits.auditMaxResourceBytes) && site.calls.some((call) => call.maxBytes < 600 * 1024), site.calls.map((call) => call.maxBytes).join(" "));
 }

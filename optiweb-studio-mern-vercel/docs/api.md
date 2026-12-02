@@ -136,8 +136,8 @@ URL and again for every redirect and every resource:
 | --- | --- | --- |
 | Pages, the requested one included | 3 | `UNIKIT_AUDIT_MAX_PAGES` (3) |
 | Resources fetched per page | 25 | `UNIKIT_AUDIT_MAX_RESOURCES` (25) |
-| Largest page document read | 1 MB | `UNIKIT_AUDIT_MAX_HTML_MB` (1) |
-| Largest resource read | 1 MB | `UNIKIT_AUDIT_MAX_RESOURCE_MB` (1) |
+| Largest page document read | 5 MB | `UNIKIT_AUDIT_MAX_HTML_MB` (5) |
+| Largest resource read | 5 MB | `UNIKIT_AUDIT_MAX_RESOURCE_MB` (5) |
 | Bytes read in total | 24 MB | `UNIKIT_AUDIT_MAX_TOTAL_MB` (48) |
 | Time per request | 4 s | `UNIKIT_AUDIT_TIMEOUT_MS` (8,000) |
 | Time for the whole audit | 45 s | `UNIKIT_AUDIT_TOTAL_TIMEOUT_MS` (120,000) |

@@ -32,9 +32,9 @@ export const MAX_JSON_BODY_BYTES = 16 * 1024;
 
 export const limits = {
   /** Website audit: largest page document that is read. */
-  auditMaxHtmlBytes: Math.floor(capped(setting("AUDIT_MAX_HTML_MB"), 1, 1) * MB),
+  auditMaxHtmlBytes: Math.floor(capped(setting("AUDIT_MAX_HTML_MB"), 5, 5) * MB),
   /** Website audit: largest discovered resource that is read. */
-  auditMaxResourceBytes: Math.floor(capped(setting("AUDIT_MAX_RESOURCE_MB"), 1, 1) * MB),
+  auditMaxResourceBytes: Math.floor(capped(setting("AUDIT_MAX_RESOURCE_MB"), 5, 5) * MB),
   /** Website audit: resources fetched per page, after its document. */
   auditMaxResources: Math.floor(capped(setting("AUDIT_MAX_RESOURCES"), 25, 25)),
   /** Website audit: pages per audit, the requested one included. Further pages are same-origin links found on it. */

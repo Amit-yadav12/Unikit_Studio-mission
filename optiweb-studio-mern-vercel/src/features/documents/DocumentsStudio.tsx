@@ -18,6 +18,7 @@ const OPERATIONS: Operation[] = [
   { id: "pdf-to-pptx", title: "PDF to PPTX · visual fidelity", detail: "One high-resolution page image per slide preserves appearance; slide contents are not editable. Editable reconstruction is not available.", accepts: ".pdf,application/pdf", icon: FileOutput },
   { id: "compress-pptx", title: "Optimize PowerPoint", detail: "Reduce supported embedded raster images safely.", accepts: ".pptx,application/vnd.openxmlformats-officedocument.presentationml.presentation", icon: Archive },
   { id: "pptx-to-pdf", title: "PowerPoint to PDF", detail: "Render supported slides as a static visual PDF.", accepts: ".pptx,application/vnd.openxmlformats-officedocument.presentationml.presentation", icon: ArrowLeftRight },
+  { id: "pdf-to-text", title: "Extract PDF text", detail: "Export selectable PDF text page by page. Scanned pages need OCR, which is not included.", accepts: ".pdf,application/pdf", icon: FileText },
 ];
 
 function saveBlob(blob: Blob, name: string) {
@@ -106,7 +107,10 @@ export function DocumentsStudio() {
     };
     try {
       let outcome: DocumentResult;
-      if (operation === "compress-pptx") {
+      if (operation === "pdf-to-text") {
+        const processors = await import("./pdfProcessors");
+        outcome = await processors.pdfToText(file!, onProgress);
+      } else if (operation === "compress-pptx") {
         const processors = await import("./pptxCompress");
         outcome = await processors.compressPptx(file!, pptxMode, onProgress);
       } else if (operation === "pptx-to-pdf") {
@@ -152,7 +156,7 @@ export function DocumentsStudio() {
             <StatusBadge tone="ok" icon={<LockKeyhole className="size-3" aria-hidden />}>On-device</StatusBadge>
           </div>
         </div>
-        <div className="grid gap-px bg-line sm:grid-cols-2 xl:grid-cols-3">
+        <div className="grid gap-px bg-line grid-cols-1 sm:grid-cols-2 lg:grid-cols-3">
           {OPERATIONS.map((item) => {
             const Icon = item.icon;
             const active = operation === item.id;
