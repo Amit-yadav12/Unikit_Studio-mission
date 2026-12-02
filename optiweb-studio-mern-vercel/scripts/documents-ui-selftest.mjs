@@ -59,6 +59,7 @@ try {
   await render(() => root.render(React.createElement(ToastProvider, null, React.createElement(DocumentsStudio))));
   assert.ok(await waitFor(() => document.querySelector("#documents-file")));
   check("the initial operation clearly states local processing", text().includes("On-device") && text().includes("No document bytes"));
+  check("PDF-to-PPTX is explicitly visual-only and discloses that editable reconstruction is unavailable", text().includes("PDF to PPTX · visual fidelity") && text().includes("slide contents are not editable") && text().includes("Editable reconstruction is not available"));
 
   const first = await createPdf([301, 302]);
   const second = await createPdf([401]);

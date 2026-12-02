@@ -8,7 +8,9 @@
  * with the image: the only requests it can cause are the downloads of the
  * codec files themselves.
  */
-import { FORMAT_LABEL, OUTPUT_MIME, targetSize } from "./plan";
+import { FORMAT_LABEL, OUTPUT_MIME } from "./plan";
+import { DEFAULT_IMAGE_EDIT, imageEditGeometry, imageEditMatrix } from "./edit";
+import type { EditGeometry, ImageEditSettings } from "./edit";
 import type { CandidateOutcome, JobFailureCode, JobRequest, JobResult, JobStage, OutputFormat } from "./types";
 
 type AnyCanvas = OffscreenCanvas | HTMLCanvasElement;
@@ -220,6 +222,32 @@ function render(backend: Backend, decoded: Decoded, orientation: number, outputW
   return { canvas, ctx };
 }
 
+/** Draw a cropped/rotated/flipped image directly to its final canvas without an oversized intermediate bitmap. */
+function renderEdited(
+  backend: Backend,
+  decoded: Decoded,
+  orientation: number,
+  edit: ImageEditSettings,
+  geometry: EditGeometry,
+): { canvas: AnyCanvas; ctx: AnyContext } {
+  const canvas = backend.createCanvas(geometry.outputWidth, geometry.outputHeight);
+  const ctx = context(canvas);
+  if (!canvasIsUsable(ctx, geometry.outputWidth, geometry.outputHeight)) {
+    discard(canvas);
+    throw new JobError(
+      "canvas_too_large",
+      `This browser cannot hold a ${geometry.outputWidth.toLocaleString("en-US")} × ${geometry.outputHeight.toLocaleString("en-US")} px edited image in memory.`,
+      "Set a maximum width or choose a less aggressive crop, then try again.",
+    );
+  }
+  ctx.imageSmoothingEnabled = true;
+  ctx.imageSmoothingQuality = "high";
+  ctx.setTransform(...imageEditMatrix(decoded.width, decoded.height, orientation, edit, geometry));
+  ctx.drawImage(decoded.image, 0, 0, decoded.width, decoded.height);
+  ctx.setTransform(1, 0, 0, 1, 0, 0);
+  return { canvas, ctx };
+}
+
 /** True when any pixel is not fully opaque. Reads the canvas in strips, and stops at the first such pixel. */
 function usesTransparency(ctx: AnyContext, width: number, height: number): boolean {
   const strip = Math.max(1, Math.floor(1_000_000 / width));
@@ -340,10 +368,15 @@ export async function runJob(job: JobRequest, backend: Backend, hooks: Hooks): P
     if (shownWidth <= 0 || shownHeight <= 0) {
       throw new JobError("decode_failed", "The decoded image has no pixels.", "The file is probably damaged. Export it again from the source.");
     }
-    const target = targetSize(shownWidth, shownHeight, job.maxWidth, job.maxHeight);
+    const edit = job.edit ?? DEFAULT_IMAGE_EDIT;
+    const geometry = imageEditGeometry(shownWidth, shownHeight, edit, job.maxWidth, job.maxHeight);
+    const target = { width: geometry.outputWidth, height: geometry.outputHeight, resized: geometry.changed };
 
     hooks.stage(target.resized ? "resizing" : "encoding");
-    const drawn = render(backend, decoded, orientation, target.width, target.height);
+    const isEdited = edit.rotation !== 0 || edit.flipHorizontal || edit.flipVertical || edit.cropAspect !== "original";
+    const drawn = isEdited
+      ? renderEdited(backend, decoded, orientation, edit, geometry)
+      : render(backend, decoded, orientation, target.width, target.height);
     canvas = drawn.canvas;
     const ctx = drawn.ctx;
     decoded.release();

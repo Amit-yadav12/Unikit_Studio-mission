@@ -5,6 +5,7 @@
  * messages below travel between the page and its own Web Worker only.
  */
 import type { ImageFormat as SourceFormat } from "@/shared/imageHeader";
+import type { ImageEditSettings } from "./edit";
 
 export type { SourceFormat };
 
@@ -26,6 +27,8 @@ export type OptimizeSettings = {
   /** Largest output width in pixels, or null for no limit. Images are never enlarged. */
   maxWidth: number | null;
   maxHeight: number | null;
+  /** Per-run crop and orientation edits; absent means no edits. */
+  edit?: ImageEditSettings;
   strategy: Strategy;
 };
 
@@ -79,6 +82,7 @@ export type JobRequest = {
   source: Pick<SourceInfo, "format" | "width" | "height" | "orientation" | "mayHaveAlpha">;
   maxWidth: number | null;
   maxHeight: number | null;
+  edit?: ImageEditSettings;
   candidates: CandidatePlan[];
   /** Upper bound on the pixels of an AVIF this device should be asked to encode. */
   avifMaxPixels: number;

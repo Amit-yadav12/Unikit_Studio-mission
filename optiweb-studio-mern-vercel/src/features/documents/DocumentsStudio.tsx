@@ -15,7 +15,7 @@ const OPERATIONS: Operation[] = [
   { id: "manage-pdf-pages", title: "Manage PDF pages", detail: "Reorder, extract, rotate, remove or split pages without rasterizing them.", accepts: ".pdf,application/pdf", icon: FileText },
   { id: "pdf-to-images", title: "PDF to images", detail: "Export each page as a PNG or JPEG, in order.", accepts: ".pdf,application/pdf", icon: FileImage },
   { id: "images-to-pdf", title: "Images to PDF", detail: "Combine PNG and JPEG images into one PDF.", accepts: ".png,.jpg,.jpeg,image/png,image/jpeg", icon: Images, multi: true },
-  { id: "pdf-to-pptx", title: "PDF to PowerPoint", detail: "One full-page image per slide; not editable text.", accepts: ".pdf,application/pdf", icon: FileOutput },
+  { id: "pdf-to-pptx", title: "PDF to PPTX · visual fidelity", detail: "One high-resolution page image per slide preserves appearance; slide contents are not editable. Editable reconstruction is not available.", accepts: ".pdf,application/pdf", icon: FileOutput },
   { id: "compress-pptx", title: "Optimize PowerPoint", detail: "Reduce supported embedded raster images safely.", accepts: ".pptx,application/vnd.openxmlformats-officedocument.presentationml.presentation", icon: Archive },
   { id: "pptx-to-pdf", title: "PowerPoint to PDF", detail: "Render supported slides as a static visual PDF.", accepts: ".pptx,application/vnd.openxmlformats-officedocument.presentationml.presentation", icon: ArrowLeftRight },
 ];

@@ -6,6 +6,7 @@
  * file the browser encoded (`Blob.size`). Nothing is estimated.
  */
 import { FORMAT_LABEL, outputFilename, sanitizeFilename, savings } from "./engine/plan";
+import { DEFAULT_IMAGE_EDIT } from "./engine/edit";
 import type { JobResult, OptimizeSettings, OutputFormat, Selection, SkippedCandidate, SourceInfo } from "./engine/types";
 
 export type ItemStatus = "checking" | "ready" | "rejected" | "queued" | "processing" | "done" | "failed" | "cancelled";
@@ -62,7 +63,8 @@ export type FinalFile = {
 /** One string per distinct combination of settings, so a result can tell whether it is current. */
 export function settingsKey(settings: OptimizeSettings): string {
   const multi = settings.strategy !== "single";
-  return [settings.strategy, multi ? "*" : settings.format, settings.quality, settings.maxWidth ?? "-", settings.maxHeight ?? "-"].join("|");
+  const edit = settings.edit ?? DEFAULT_IMAGE_EDIT;
+  return [settings.strategy, multi ? "*" : settings.format, settings.quality, settings.maxWidth ?? "-", settings.maxHeight ?? "-", edit.rotation, edit.flipHorizontal ? 1 : 0, edit.flipVertical ? 1 : 0, edit.cropAspect].join("|");
 }
 
 /** The converted candidate the strategy chose, whether or not the user then preferred the original. Null when the strategy itself kept the original. */

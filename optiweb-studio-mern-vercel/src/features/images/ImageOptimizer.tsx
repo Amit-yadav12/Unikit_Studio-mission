@@ -10,6 +10,7 @@ import { Panel, PanelHeader } from "@/components/ui/Layout";
 import { takeStagedFiles } from "@/features/assets/transfer";
 import { ImageReview } from "@/features/images/ImageReview";
 import { createImageEngine, type EngineJob, type ImageEngine } from "@/features/images/engine/engine";
+import { DEFAULT_IMAGE_EDIT, imageEditGeometry, type CropAspect, type ImageEditSettings } from "@/features/images/engine/edit";
 import { formatName, inspectFile } from "@/features/images/engine/inspect";
 import {
   DIMENSION_MAX,
@@ -23,7 +24,6 @@ import {
   planCandidates,
   resolveEngineLimits,
   selectOutcome,
-  targetSize,
   type EngineLimits,
 } from "@/features/images/engine/plan";
 import type { FormatChoice, Inspection, JobFailure, JobResult, OptimizeSettings, SkippedCandidate, Strategy } from "@/features/images/engine/types";
@@ -95,6 +95,7 @@ export function ImageOptimizer({ engine: suppliedEngine, limits: suppliedLimits,
   const [quality, setQuality] = useState<number>(preferences.defaultQuality);
   const [maxWidth, setMaxWidth] = useState<string>(preferences.defaultMaxWidth ? String(preferences.defaultMaxWidth) : "");
   const [maxHeight, setMaxHeight] = useState<string>("");
+  const [edit, setEdit] = useState<ImageEditSettings>(DEFAULT_IMAGE_EDIT);
   const [showAdvanced, setShowAdvanced] = useState<boolean>(Boolean(preferences.defaultMaxWidth));
   const [busy, setBusy] = useState(false);
   const [sampleLoading,setSampleLoading]=useState(false);
@@ -194,8 +195,9 @@ export function ImageOptimizer({ engine: suppliedEngine, limits: suppliedLimits,
       quality: clampQuality(quality),
       maxWidth: clampDimension(maxWidth === "" ? null : Number(maxWidth)),
       maxHeight: clampDimension(maxHeight === "" ? null : Number(maxHeight)),
+      edit,
     }),
-    [format, strategy, quality, maxWidth, maxHeight],
+    [format, strategy, quality, maxWidth, maxHeight, edit],
   );
   const key = settingsKey(settings);
   const pending = items.filter((item) => isPending(item, key));
@@ -224,17 +226,17 @@ export function ImageOptimizer({ engine: suppliedEngine, limits: suppliedLimits,
     for (const item of targets) {
       const source = item.source;
       if (!source) continue;
-      const output = targetSize(source.width, source.height, runSettings.maxWidth, runSettings.maxHeight);
-      const plan = planCandidates(runSettings, source, output, limits);
+      const output = imageEditGeometry(source.width, source.height, runSettings.edit, runSettings.maxWidth, runSettings.maxHeight);
+      const plan = planCandidates(runSettings, source, { width: output.outputWidth, height: output.outputHeight }, limits);
       if (!plan.ok) {
         refused.set(item.id, { message: plan.message, hint: plan.hint });
         continue;
       }
       skippedBy.set(item.id, plan.skipped);
       jobs.push({
-        request: { id: item.id, file: item.file, source, maxWidth: runSettings.maxWidth, maxHeight: runSettings.maxHeight, candidates: plan.candidates, avifMaxPixels: limits.avifMaxPixels },
+        request: { id: item.id, file: item.file, source, maxWidth: runSettings.maxWidth, maxHeight: runSettings.maxHeight, edit: runSettings.edit, candidates: plan.candidates, avifMaxPixels: limits.avifMaxPixels },
         pixels: source.width * source.height,
-        timeoutMs: jobTimeoutMs(source.width * source.height, output.width * output.height, plan.candidates.map((candidate) => candidate.format)),
+        timeoutMs: jobTimeoutMs(source.width * source.height, output.outputWidth * output.outputHeight, plan.candidates.map((candidate) => candidate.format)),
       });
     }
 
@@ -424,7 +426,7 @@ export function ImageOptimizer({ engine: suppliedEngine, limits: suppliedLimits,
           actions={
             <Button variant="ghost" size="sm" onClick={() => setShowAdvanced((value) => !value)} aria-expanded={showAdvanced}>
               <SlidersHorizontal className="size-3.5" aria-hidden />
-              {showAdvanced ? "Hide size limits" : "Size limits"}
+              {showAdvanced ? "Hide resize & edit" : "Resize & edit"}
             </Button>
           }
         />
@@ -494,12 +496,30 @@ export function ImageOptimizer({ engine: suppliedEngine, limits: suppliedLimits,
         </div>
         {showAdvanced ? (
           <div className="animate-fade-up mt-5 grid gap-4 border-t border-line pt-5 sm:grid-cols-2">
-            <Field label="Max width (px)" htmlFor="maxWidth" hint={`Optional, ${DIMENSION_MIN}–${DIMENSION_MAX.toLocaleString("en-US")}. Larger images are scaled down, never enlarged.`}>
+            <Field label="Max width (px)" htmlFor="maxWidth" hint={`Optional, ${DIMENSION_MIN}–${DIMENSION_MAX.toLocaleString("en-US")}. Applied after crop and rotation; never enlarges.`}>
               <Input id="maxWidth" inputMode="numeric" placeholder="e.g. 1920" value={maxWidth} onChange={(event) => setMaxWidth(event.target.value.replace(/[^\d]/g, "").slice(0, 5))} />
             </Field>
-            <Field label="Max height (px)" htmlFor="maxHeight" hint="Leave empty to limit the width only. Proportions are always kept.">
+            <Field label="Max height (px)" htmlFor="maxHeight" hint="Leave empty to limit the width only. Proportions are kept after any crop.">
               <Input id="maxHeight" inputMode="numeric" placeholder="e.g. 1080" value={maxHeight} onChange={(event) => setMaxHeight(event.target.value.replace(/[^\d]/g, "").slice(0, 5))} />
             </Field>
+            <Field label="Center crop ratio" htmlFor="image-crop-ratio" hint="Crops equally from the sides or top and bottom before resizing.">
+              <select id="image-crop-ratio" value={edit.cropAspect} onChange={(event) => setEdit((current) => ({ ...current, cropAspect: event.target.value as CropAspect }))} className="h-10 w-full border border-line-strong bg-surface px-3 text-sm text-ink">
+                <option value="original">Original framing</option><option value="1:1">Square · 1:1</option><option value="4:3">Landscape · 4:3</option><option value="3:2">Landscape · 3:2</option><option value="16:9">Landscape · 16:9</option><option value="3:4">Portrait · 3:4</option><option value="2:3">Portrait · 2:3</option><option value="9:16">Portrait · 9:16</option>
+              </select>
+            </Field>
+            <Field label="Rotate" htmlFor="image-rotation" hint="Rotation is clockwise and is applied after the camera's orientation metadata.">
+              <select id="image-rotation" value={edit.rotation} onChange={(event) => setEdit((current) => ({ ...current, rotation: Number(event.target.value) as ImageEditSettings["rotation"] }))} className="h-10 w-full border border-line-strong bg-surface px-3 text-sm text-ink">
+                <option value={0}>No rotation</option><option value={90}>90° clockwise</option><option value={180}>180°</option><option value={270}>270° clockwise</option>
+              </select>
+            </Field>
+            <fieldset className="sm:col-span-2">
+              <legend className="mb-2 text-xs font-medium text-ink">Flip</legend>
+              <div className="flex flex-wrap gap-4">
+                <label className="inline-flex items-center gap-2 text-sm text-ink"><input type="checkbox" checked={edit.flipHorizontal} onChange={(event) => setEdit((current) => ({ ...current, flipHorizontal: event.target.checked }))} />Horizontal</label>
+                <label className="inline-flex items-center gap-2 text-sm text-ink"><input type="checkbox" checked={edit.flipVertical} onChange={(event) => setEdit((current) => ({ ...current, flipVertical: event.target.checked }))} />Vertical</label>
+              </div>
+            </fieldset>
+            <p className="sm:col-span-2 border-l-2 border-warn-border pl-3 text-xs leading-relaxed text-muted">Background removal is not available in this build: no genuine local segmentation model is bundled. This image will not be sent to a removal service and no color-filter cutout is simulated.</p>
           </div>
         ) : null}
 
