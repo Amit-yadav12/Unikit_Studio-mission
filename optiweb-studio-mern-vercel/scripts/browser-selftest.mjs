@@ -497,6 +497,7 @@ try {
   const refusedPaths = Object.entries(refused).map(([name, bytes]) => input(name, bytes));
   const pngAsJpg = input("really-a-png.jpg", fixture("flat-600x400.png"));
   const bmpPath = input("bitmap.bmp", solidBmp(64, 48));
+  const workersBeforeChecking = (await probe(tab)).workersCreated;
   const checkStarted = Date.now();
   await selectFiles(tab, refusedPaths);
   await waitChecked(tab);
@@ -527,7 +528,8 @@ try {
   check("an empty file is refused", row("empty.png").status === "not accepted" && /empty/.test(row("empty.png").text));
   check("a PNG named .jpg is accepted as what it is, and the mismatch is pointed out", row("really-a-png.jpg").status === "ready" && row("really-a-png.jpg").text.includes("PNG · ") && /but the file is a PNG/.test(row("really-a-png.jpg").text), row("really-a-png.jpg").text);
   check("a BMP is accepted", row("bitmap.bmp").status === "ready" && row("bitmap.bmp").text.includes("BMP"), row("bitmap.bmp").text);
-  check(`all eleven files were checked in ${checkMs} ms, without a worker: nothing was decoded`, checkMs < 5_000 && (await probe(tab)).workersCreated <= limits.concurrency);
+  const previewWorkerCheck = await probe(tab);
+  check(`the eleven headers were checked in ${checkMs} ms; rejected files were not sent to the optimizer, with at most one separate live-preview worker`, checkMs < 5_000 && previewWorkerCheck.workersCreated - workersBeforeChecking <= 1 && (await tab.evaluate(() => document.querySelectorAll('[data-status="queued"], [data-status="processing"]').length)) === 0, `${previewWorkerCheck.workersCreated - workersBeforeChecking} workers created while checking`);
   check("the Optimize button counts only the two accepted files", await tab.evaluate(() => [...document.querySelectorAll("button")].some((button) => button.textContent.trim() === "Optimize 2 files")));
   await choose(tab, "Output format", "WebP");
   await optimize(tab);
