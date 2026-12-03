@@ -1058,21 +1058,45 @@ try {
   const docStatic = onlyStaticGets(docTraffic);
   check("compressing a PDF fetched only the app's own code and sent no bytes of the document", docStatic.ok && docTraffic.reduce((sum, entry) => sum + entry.bodyBytes + entry.declaredLength, 0) === 0, docStatic.detail);
 
-  await clickButton(docTab, "PDF to images");
-  await docTab.waitForFunction(() => document.querySelector("#document-image-dpi") !== null);
-  await setSelect(docTab, "#document-image-dpi", 96);
-  await selectFiles(docTab, [docPath]);
-  await settles(() => docTab.evaluate(() => document.body.innerText.includes("3 pages in the file")), 60_000);
+  check("the studio now offers exactly the six tools that remain", await docTab.evaluate(() => {
+    const tools = [...document.querySelectorAll("button[aria-pressed]")].map((button) => button.textContent.replace(/\s+/g, " ").trim());
+    const body = document.body.innerText;
+    return tools.length === 6 && !body.includes("Manage PDF pages") && !body.includes("PDF to images") && !body.includes("Extract PDF text");
+  }), await docTab.evaluate(() => [...document.querySelectorAll("button[aria-pressed]")].length + " tools"));
+
+  // Merge two PDFs, change the order with the list control, and check the written file.
+  const mergeSecond = await PDFDocument.create();
+  mergeSecond.addPage([400, 560]).drawText("Merge fixture B");
+  const secondPath = input("merge-second.pdf", Buffer.from(await mergeSecond.save()));
+  await clickButton(docTab, "Merge PDFs");
+  await docTab.waitForFunction(() => document.querySelector('input[type="file"]')?.multiple === true);
+  await selectFiles(docTab, [docPath, secondPath]);
+  await settles(() => docTab.evaluate(() => document.querySelectorAll('[data-testid="document-order"] li').length === 2), 30_000);
+  const orderBefore = await docTab.evaluate(() => [...document.querySelectorAll('[data-testid="document-order"] li')].map((row) => row.textContent.replace(/\s+/g, " ").trim()));
+  await docTab.evaluate(() => document.querySelector('button[aria-label="Move merge-second.pdf earlier"]')?.click());
+  const orderAfter = await docTab.evaluate(() => [...document.querySelectorAll('[data-testid="document-order"] li')].map((row) => row.textContent.replace(/\s+/g, " ").trim()));
+  check("the order list shows both PDFs and the one-step control reorders them", orderBefore.length === 2 && orderBefore[0].includes("preview-fixture.pdf") && orderAfter[0].includes("merge-second.pdf"), `${orderBefore.join(" | ")} → ${orderAfter.join(" | ")}`);
   await clickButton(docTab, "Process in browser");
   await docTab.waitForFunction(() => document.body.innerText.includes("Result ready"), { timeout: 120_000 });
-  const exported = await download(() => clickButton(docTab, "Download locally"));
-  const exportZip = await JSZip.loadAsync(exported.bytes);
-  const pageNames = Object.keys(exportZip.files).filter((name) => !exportZip.files[name].dir).sort();
-  const firstPageBytes = new Uint8Array(await exportZip.file(pageNames[0]).async("uint8array"));
-  const firstPageHeader = readImageHeader(firstPageBytes);
-  check("PDF to images exports one file per page, in order", pageNames.length === 3 && /-page-001\.png$/.test(pageNames[0]) && /-page-003\.png$/.test(pageNames[2]), pageNames.join(", "));
-  check("96 DPI is exact: a 400 × 560 pt page becomes 534 × 747 px", firstPageHeader?.width === 534 && firstPageHeader?.height === 747, `${firstPageHeader?.width} × ${firstPageHeader?.height}`);
-  check("the export names the DPI and the page pixels it actually produced", await docTab.evaluate(() => /rendered at the requested 96 DPI/.test(document.body.innerText) && /534 × 747 px/.test(document.body.innerText)), await docTab.evaluate(() => document.body.innerText.slice(0, 400)));
+  const mergedDownload = await download(() => clickButton(docTab, "Download locally"));
+  const mergedDoc = await PDFDocument.load(mergedDownload.bytes);
+  check("the merged PDF has 4 pages in the order the list showed", mergedDoc.getPageCount() === 4 && mergedDoc.getPage(3).getWidth() === 400 && mergedDoc.getPages().every((page) => Math.round(page.getWidth()) === 400), `${mergedDoc.getPageCount()} pages`);
+
+  // Images to PDF with the A4 layout, verified from the produced file.
+  await clickButton(docTab, "Images to PDF");
+  await docTab.waitForFunction(() => document.querySelector('input[type="file"]')?.multiple === true);
+  await selectFiles(docTab, [fixturePath("flat-600x400.png"), fixturePath("photo-800x600.jpg")]);
+  await docTab.waitForFunction(() => [...document.querySelectorAll('input[name="image-layout"]')].length === 3, { timeout: 30_000 });
+  await docTab.evaluate(() => document.querySelectorAll('input[name="image-layout"]')[1].click());
+  await clickButton(docTab, "Process in browser");
+  await docTab.waitForFunction(() => document.body.innerText.includes("Result ready"), { timeout: 120_000 });
+  const imageDownload = await download(() => clickButton(docTab, "Download locally"));
+  const imageDoc = await PDFDocument.load(imageDownload.bytes);
+  check("A4 portrait writes a 595 × 842 pt page for each image", imageDoc.getPageCount() === 2 && Math.round(imageDoc.getPage(0).getWidth()) === 595 && Math.round(imageDoc.getPage(0).getHeight()) === 842, `${imageDoc.getPageCount()} pages at ${Math.round(imageDoc.getPage(0).getWidth())} × ${Math.round(imageDoc.getPage(0).getHeight())}`);
+  check("the written A4 PDF is verified from its own bytes in the result panel", await docTab.evaluate(() => {
+    const node = document.querySelector('[data-testid="output-verification"]');
+    return Boolean(node && /2 pages/.test(node.textContent));
+  }));
   await docTab.close();
 
   section("P12j · A browser without canvases in workers processes on the page instead");

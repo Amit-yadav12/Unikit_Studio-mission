@@ -15,7 +15,7 @@ type PreviewState =
   | { kind: "images"; thumbs: ImageThumb[] }
   | { kind: "error"; message: string };
 
-const PDF_OPERATIONS: DocumentOperation[] = ["compress-pdf", "manage-pdf-pages", "pdf-to-images", "pdf-to-pptx", "pdf-to-text"];
+const PDF_OPERATIONS: DocumentOperation[] = ["compress-pdf", "pdf-to-pptx"];
 
 function pageSizeLabel(width: number, height: number): string {
   if (width > height) return "Landscape";

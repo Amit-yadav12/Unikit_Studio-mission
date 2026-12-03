@@ -50,6 +50,7 @@ let checks = 0;
 const check = (condition, message) => { assert.ok(condition, message); console.log(`✓ ${message}`); checks += 1; };
 const fixture = (name, mimeType, buffer) => ({ name, mimeType, buffer });
 const photo = await readFile(new URL("../public/samples/alpine-ridge.jpg", import.meta.url));
+const flatPng = await readFile(new URL("./fixtures/flat-600x400.png", import.meta.url));
 const small = (suffix) => fixture(`small-${suffix}.jpg`, "image/jpeg", photo);
 const clear = async () => { if (await page.getByRole("button", { name: "Clear all", exact: true }).count()) await page.getByRole("button", { name: "Clear all", exact: true }).click(); };
 const go = async (path) => { await page.goto(base + path, { waitUntil: "domcontentloaded" }); await page.locator("h1").waitFor({ state: "visible" }); await page.locator("input[type=file]").first().waitFor({ state: "attached" }); };
@@ -229,41 +230,29 @@ try {
   check(compressedScan.bytes.length < scannedPdfFixture.length, `balanced compression reduces an image-heavy PDF (${scannedPdfFixture.length} → ${compressedScan.bytes.length} bytes)`);
   check(compressedScanDoc.getPageCount() === 3 && compressedScan.name.endsWith("-balanced.pdf"), "compressed scanned PDF keeps all three pages and is clearly named as a smaller result");
 
-  await documentOperation("PDF to images", pdfFile);
-  const pngZipResult = await processDocument("PDF-to-PNG export");
-  const pngZip = await JSZip.loadAsync(pngZipResult.bytes, { checkCRC32: true });
-  const pngEntries = Object.keys(pngZip.files).filter((name) => !pngZip.files[name].dir);
-  check(pngEntries.length === 2 && pngEntries.every((name) => name.endsWith(".png")), "PDF-to-PNG ZIP contains one PNG for each source page");
-  const pngBytes = await pngZip.file(pngEntries[0]).async("nodebuffer");
-  check(pngBytes.subarray(0, 8).equals(Buffer.from([137, 80, 78, 71, 13, 10, 26, 10])), "exported PNG has a real PNG signature");
-
-  await documentOperation("PDF to images", pdfFile);
-  await page.locator("#document-image-format").selectOption("jpeg");
-  const jpgZipResult = await processDocument("PDF-to-JPEG export");
-  const jpgZip = await JSZip.loadAsync(jpgZipResult.bytes, { checkCRC32: true });
-  const jpgEntries = Object.keys(jpgZip.files).filter((name) => !jpgZip.files[name].dir);
-  check(jpgEntries.length === 2 && jpgEntries.every((name) => name.endsWith(".jpg")), "PDF-to-JPEG ZIP contains one JPEG for each source page");
-  check((await jpgZip.file(jpgEntries[0]).async("nodebuffer")).subarray(0, 2).equals(Buffer.from([255, 216])), "exported JPEG has a real JPEG signature");
-
   await documentOperation("Images to PDF", [
     { name: "page-one.jpg", mimeType: "image/jpeg", buffer: photo },
-    { name: "page-two.jpg", mimeType: "image/jpeg", buffer: photo },
+    { name: "page-two.png", mimeType: "image/png", buffer: flatPng },
   ]);
+  const orderBefore = await page.locator('[data-testid="document-order"] li').allInnerTexts();
+  await page.getByRole("button", { name: "Move page-two.png earlier" }).click();
+  const orderAfter = await page.locator('[data-testid="document-order"] li').allInnerTexts();
+  check(orderBefore[0].includes("page-one.jpg") && orderAfter[0].includes("page-two.png"), "the page-order control really changes the order that will be written");
   const imagePdf = await processDocument("images-to-PDF conversion");
   const imagePdfDoc = await PDFDocument.load(imagePdf.bytes);
   check(imagePdf.name.endsWith(".pdf") && imagePdfDoc.getPageCount() === 2, "two accepted image inputs become a valid two-page PDF");
+  check(Math.round(imagePdfDoc.getPage(0).getWidth()) === 600 && Math.round(imagePdfDoc.getPage(1).getWidth()) === 800, "the visible order is the written order: the 600 px PNG is page 1 and the 800 px photo is page 2");
+  check((await page.locator("body").innerText()).includes("original bytes are embedded without re-compression"), "the result states that image bytes are embedded without re-compression");
 
-  await documentOperation("Extract PDF text", pdfFile);
-  const textExport = await processDocument("PDF text extraction");
-  const extractedText = textExport.bytes.toString("utf8");
-  check(textExport.name.endsWith("-text.txt") && extractedText.includes("--- Page 1 ---") && extractedText.includes("Release test page 1") && extractedText.includes("--- Page 2 ---") && extractedText.includes("Release test page 2"), "PDF text export is a real UTF-8 text file with selectable text and page boundaries");
-  check((await page.locator("body").innerText()).includes("order exposed by the PDF text layer"), "text export explains that it preserves extracted text, not page layout");
-
-  await documentOperation("Extract PDF text", scannedPdfFile);
-  await page.getByRole("button", { name: "Process in browser", exact: true }).click();
-  const noOcrAlert = page.getByRole("alert");
-  await noOcrAlert.waitFor({ state: "visible" });
-  check((await noOcrAlert.innerText()).includes("No selectable text was found") && (await noOcrAlert.innerText()).includes("OCR is not available"), "image-only scanned PDFs are refused with an honest no-OCR explanation");
+  await documentOperation("Images to PDF", [
+    { name: "page-one.jpg", mimeType: "image/jpeg", buffer: photo },
+    { name: "page-two.png", mimeType: "image/png", buffer: flatPng },
+  ]);
+  await page.getByLabel("A4 portrait").click();
+  const a4Pdf = await processDocument("A4 image-to-PDF layout");
+  const a4Doc = await PDFDocument.load(a4Pdf.bytes);
+  check(a4Doc.getPageCount() === 2 && Math.round(a4Doc.getPage(0).getWidth()) === 595 && Math.round(a4Doc.getPage(0).getHeight()) === 842, "A4 portrait puts each image on its own 595 × 842 pt page");
+  check((await page.locator("body").innerText()).includes("scaled to fit inside a 24 pt margin and centred"), "the A4 layout states the margin and centring it applied");
 
   await documentOperation("PDF to PPTX · visual fidelity", pdfFile);
   const deckResult = await processDocument("PDF-to-PowerPoint conversion");
@@ -410,8 +399,8 @@ try {
           return { count: buttons.length, columns: getComputedStyle(grid).gridTemplateColumns.split(" ").length, tops: buttons.map((button) => button.getBoundingClientRect().top) };
         });
         const expectedColumns = width >= 1024 ? 3 : width >= 640 ? 2 : 1;
-        check(operations.count === 9 && operations.columns === expectedColumns, `documents studio exposes all nine tools in ${expectedColumns} responsive column${expectedColumns === 1 ? "" : "s"} at ${width}px`);
-        if (width >= 1024) check(operations.tops[0] === operations.tops[1] && operations.tops[1] === operations.tops[2] && operations.tops[3] === operations.tops[4] && operations.tops[4] === operations.tops[5] && operations.tops[6] === operations.tops[7] && operations.tops[7] === operations.tops[8], "all nine document tools fill three complete aligned rows at desktop widths");
+        check(operations.count === 6 && operations.columns === expectedColumns, `documents studio exposes all six tools in ${expectedColumns} responsive column${expectedColumns === 1 ? "" : "s"} at ${width}px`);
+        if (width >= 1024) check(operations.tops[0] === operations.tops[1] && operations.tops[1] === operations.tops[2] && operations.tops[3] === operations.tops[4] && operations.tops[4] === operations.tops[5], "all six document tools fill two complete aligned rows at desktop widths");
       }
       if (path === "/") {
         await page.waitForFunction(() => getComputedStyle(document.querySelector(".tool-grid")).display === "grid");
