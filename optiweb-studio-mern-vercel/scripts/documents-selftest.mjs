@@ -2,7 +2,10 @@ import assert from "node:assert/strict";
 import JSZip from "jszip";
 import { PDFDocument } from "pdf-lib";
 import { JSDOM } from "jsdom";
-import { editPdfPages, mergePdfs } from "../src/features/documents/pdfPageProcessors.ts";
+import { readFileSync } from "node:fs";
+import { fixturePath } from "./lib/selftest-kit.mjs";
+import { mergePdfs } from "../src/features/documents/pdfPageProcessors.ts";
+import { imagesToPdf } from "../src/features/documents/pdfProcessors.ts";
 import { buildImageDeck, verifyImageDeck } from "../src/features/documents/pptxPackage.ts";
 import { compressPptx } from "../src/features/documents/pptxCompress.ts";
 import { MAX_DOCUMENT_BYTES } from "../src/features/documents/documentLimits.ts";
@@ -61,39 +64,27 @@ await asyncTest("merge combines PDFs in input order and returns a valid PDF", as
   const signed = new File([markedSigned], "signed.pdf", { type: "application/pdf" });
   await assert.rejects(() => mergePdfs([signed, files[1]]), /digitally signed PDFs cannot be merged/);
 });
-await asyncTest("PDF pages can be extracted and reordered without rasterizing", async () => {
-  const source = await PDFDocument.create();
-  for (const width of [301, 302, 303]) source.addPage([width, 400]).drawText(`Page ${width}`);
-  const file = new File([await source.save()], "pages.pdf", { type: "application/pdf" });
-  const result = await editPdfPages(file, "reorder-extract", "3,1");
-  const reopened = await PDFDocument.load(await result.output.arrayBuffer());
-  assert.equal(reopened.getPageCount(), 2);
-  assert.deepEqual(reopened.getPages().map((page) => page.getWidth()), [303, 301]);
-  const split = await editPdfPages(file, "split", "1-2;3");
-  const archive = await JSZip.loadAsync(await split.output.arrayBuffer(), { checkCRC32: true });
-  const splitNames = Object.keys(archive.files).filter((name) => !archive.files[name].dir);
-  assert.equal(splitNames.length, 2);
-  assert.equal((await PDFDocument.load(await archive.file(splitNames[0]).async("uint8array"))).getPageCount(), 2);
-  assert.equal((await PDFDocument.load(await archive.file(splitNames[1]).async("uint8array"))).getPageCount(), 1);
-  await assert.rejects(() => editPdfPages(file, "split", "1-2;3-4"), /outside/);
-  await assert.rejects(() => editPdfPages(file, "reorder-extract", "1,4"), /outside/);
-  const signedBytes = new Uint8Array(file.size + 30);
-  signedBytes.set(new Uint8Array(await file.arrayBuffer()));
-  signedBytes.set(new TextEncoder().encode("/ByteRange [0 1 2 3]"), file.size);
-  await assert.rejects(() => editPdfPages(new File([signedBytes], "signed.pdf", { type: "application/pdf" }), "split", "1;2-3"), /digitally signed/);
+await asyncTest("Images to PDF embeds the original bytes, one page per image, in the given order", async () => {
+  const wide = readFileSync(fixturePath("flat-600x400.png"));
+  const tall = readFileSync(fixturePath("alpha-320x200.png"));
+  const files = [new File([wide], "wide.png", { type: "image/png" }), new File([tall], "tall.png", { type: "image/png" })];
+  const exact = await imagesToPdf(files, "image");
+  const pdf = await PDFDocument.load(await exact.output.arrayBuffer());
+  assert.equal(pdf.getPageCount(), 2);
+  assert.deepEqual([pdf.getPage(0).getWidth(), pdf.getPage(0).getHeight()], [600, 400]);
+  assert.deepEqual([pdf.getPage(1).getWidth(), pdf.getPage(1).getHeight()], [320, 200]);
+  assert.match(exact.notices.join(" "), /embedded without re-compression/);
+  const a4 = await imagesToPdf([files[0]], "a4-portrait");
+  const a4Pdf = await PDFDocument.load(await a4.output.arrayBuffer());
+  assert.equal(a4Pdf.getPageCount(), 1);
+  assert.equal(Math.round(a4Pdf.getPage(0).getWidth()), 595);
+  assert.equal(Math.round(a4Pdf.getPage(0).getHeight()), 842);
+  const landscape = await imagesToPdf([files[0]], "a4-landscape");
+  const landscapePdf = await PDFDocument.load(await landscape.output.arrayBuffer());
+  assert.equal(Math.round(landscapePdf.getPage(0).getWidth()), 842);
+  assert.equal(Math.round(landscapePdf.getPage(0).getHeight()), 595);
 });
-await asyncTest("PDF pages can be rotated and deleted while preserving remaining order", async () => {
-  const source = await PDFDocument.create();
-  for (const width of [301, 302, 303]) source.addPage([width, 400]).drawText(`Page ${width}`);
-  const file = new File([await source.save()], "pages.pdf", { type: "application/pdf" });
-  const rotated = await editPdfPages(file, "rotate", "2", 90);
-  const rotatedPdf = await PDFDocument.load(await rotated.output.arrayBuffer());
-  assert.deepEqual(rotatedPdf.getPages().map((page) => page.getRotation().angle), [0, 90, 0]);
-  const deleted = await editPdfPages(file, "delete", "2");
-  const deletedPdf = await PDFDocument.load(await deleted.output.arrayBuffer());
-  assert.deepEqual(deletedPdf.getPages().map((page) => page.getWidth()), [301, 303]);
-  await assert.rejects(() => editPdfPages(file, "delete", "1-3"), /At least one page/);
-});
+
 test("PDF pages become distinct, verified visual slides in source order", async () => {
   const rasters = [
     { bytes: new Uint8Array([1, 2, 3]), mime: "image/png", width: 800, height: 1000 },

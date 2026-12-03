@@ -1,15 +1,12 @@
 import { PDFDocument } from "pdf-lib";
 import * as pdfjs from "pdfjs-dist";
-import JSZip from "jszip";
 
 import type { DocumentCompressionMode } from "./documentLimits";
 import {
   MAX_DOCUMENT_ARCHIVE_BYTES,
   MAX_IMAGE_PIXELS,
-  MAX_PDF_TEXT_BYTES,
   MAX_PDF_PAGES,
   MAX_PDF_RENDER_PAGES,
-  MAX_PAGE_PIXELS,
   TARGET_RASTER_EDGE,
 } from "./documentLimits";
 import { buildImageDeck, verifyImageDeck, type SlideRaster } from "./pptxPackage";
@@ -42,60 +39,6 @@ async function loadPdf(file: File) {
     bytes.fill(0);
     if (error instanceof Error && /password/i.test(error.message)) throw new Error("Password-protected PDFs are not supported.");
     throw error;
-  }
-}
-
-export async function pdfToText(file: File, onProgress?: Progress) {
-  const start = performance.now();
-  const { bytes, task, doc } = await loadPdf(file);
-  const encoder = new TextEncoder();
-  const chunks: Uint8Array[] = [];
-  let outputBytes = 0;
-  let pagesWithText = 0;
-  const emptyPages: number[] = [];
-  const append = (text: string) => {
-    if (text.length > MAX_PDF_TEXT_BYTES) throw new Error("Extracted text exceeds the 20 MB output safety limit.");
-    const chunk = encoder.encode(text);
-    outputBytes += chunk.byteLength;
-    if (outputBytes > MAX_PDF_TEXT_BYTES) throw new Error("Extracted text exceeds the 20 MB output safety limit.");
-    chunks.push(chunk);
-  };
-  try {
-    for (let pageNo = 1; pageNo <= doc.numPages; pageNo += 1) {
-      const page = await doc.getPage(pageNo);
-      const content = await page.getTextContent();
-      let pageText = "";
-      for (const item of content.items) {
-        if (!("str" in item)) continue;
-        pageText += item.str;
-        if (item.hasEOL) pageText += "\n";
-        if (pageText.length > MAX_PDF_TEXT_BYTES) throw new Error("Extracted text exceeds the 20 MB output safety limit.");
-      }
-      if (pageText.trim()) pagesWithText += 1;
-      else emptyPages.push(pageNo);
-      append(`--- Page ${pageNo} ---\n`);
-      append(pageText);
-      append("\n\n");
-      page.cleanup();
-      onProgress?.(pageNo, doc.numPages, `Extracting text from page ${pageNo} of ${doc.numPages}`);
-    }
-    if (pagesWithText === 0) throw new Error("No selectable text was found. This PDF may contain scanned/image-only pages; OCR is not available in this tool.");
-    const output = new Uint8Array(outputBytes);
-    let offset = 0;
-    for (const chunk of chunks) { output.set(chunk, offset); offset += chunk.byteLength; chunk.fill(0); }
-    const result = makeResult(bytes.byteLength, output, `${safeBaseName(file.name)}-text.txt`, "text/plain;charset=utf-8", start, {
-      pagesOrSlides: doc.numPages,
-      notices: [
-        "Exports selectable text in the order exposed by the PDF text layer; page layout, images and typography are not reproduced.",
-        ...(emptyPages.length ? [`No selectable text was found on page${emptyPages.length === 1 ? "" : "s"} ${emptyPages.join(", ")}; scanned/image-only pages are not OCR'd.`] : []),
-      ],
-    });
-    output.fill(0);
-    return result;
-  } finally {
-    chunks.forEach((chunk) => chunk.fill(0));
-    await task.destroy().catch(() => undefined);
-    bytes.fill(0);
   }
 }
 
@@ -193,60 +136,13 @@ export async function compressPdf(file: File, mode: DocumentCompressionMode, onP
   }
 }
 
-export async function pdfToImages(file: File, format: "png" | "jpeg", onProgress?: Progress, dpi = 200) {
-  const start = performance.now();
-  const { bytes, task, doc } = await loadPdf(file);
-  const files = [];
-  let outputBytes = 0;
-  let pixels = 0;
-  let firstPage: { width: number; height: number } | null = null;
-  try {
-    if (doc.numPages > MAX_PDF_RENDER_PAGES) throw new Error(`Image export is limited to ${MAX_PDF_RENDER_PAGES} pages to protect browser memory.`);
-    for (let pageNo = 1; pageNo <= doc.numPages; pageNo += 1) {
-      const page = await doc.getPage(pageNo);
-      const base = page.getViewport({ scale: 1 });
-      // A PDF point is 1/72 inch, so the requested DPI is an exact scale factor.
-      // It is capped by the per-page pixel budget and a 4,000 px longest edge.
-      const wanted = Math.min(dpi / 72, 4_000 / Math.max(base.width, base.height));
-      const safe = Math.min(wanted, Math.sqrt(MAX_PAGE_PIXELS / (base.width * base.height)));
-      const viewport = page.getViewport({ scale: Math.max(0.1, safe) });
-      firstPage ??= { width: Math.ceil(viewport.width), height: Math.ceil(viewport.height) };
-      assertCanvasBudget(Math.ceil(viewport.width), Math.ceil(viewport.height), pixels);
-      pixels += Math.ceil(viewport.width) * Math.ceil(viewport.height);
-      const canvas = document.createElement("canvas");
-      canvas.width = Math.ceil(viewport.width);
-      canvas.height = Math.ceil(viewport.height);
-      const context = canvas.getContext("2d", { alpha: format === "png" });
-      if (!context) throw new Error("Canvas rendering is unavailable in this browser.");
-      if (format === "jpeg") { context.fillStyle = "#fff"; context.fillRect(0, 0, canvas.width, canvas.height); }
-      await page.render({ canvas, canvasContext: context, viewport, background: format === "jpeg" ? "#ffffff" : undefined }).promise;
-      const blob = await outputCanvas(canvas, format, 0.9);
-      outputBytes += blob.size;
-      if (outputBytes > MAX_DOCUMENT_ARCHIVE_BYTES) throw new Error("PDF page images exceed the 50 MB archive safety limit.");
-      files.push({ name: `${safeBaseName(file.name)}-page-${String(pageNo).padStart(3, "0")}.${format === "jpeg" ? "jpg" : "png"}`, blob });
-      canvas.width = 1;
-      canvas.height = 1;
-      page.cleanup();
-      onProgress?.(pageNo, doc.numPages, `Rendering page ${pageNo} of ${doc.numPages}`);
-    }
-  } finally { await task.destroy().catch(() => undefined); bytes.fill(0); }
-  const zip = new JSZip();
-  for (const entry of files) zip.file(entry.name, entry.blob);
-  const zipped = await zip.generateAsync({ type: "uint8array", compression: "DEFLATE", compressionOptions: { level: 4 } });
-  if (zipped.byteLength > MAX_DOCUMENT_ARCHIVE_BYTES) throw new Error("The generated image ZIP exceeds the 50 MB archive safety limit.");
-  const result = makeResult(bytes.byteLength, zipped, `${safeBaseName(file.name)}-pages.zip`, "application/zip", start, {
-    pagesOrSlides: doc.numPages,
-    notices: [
-      `Each of the ${doc.numPages} page${doc.numPages === 1 ? "" : "s"} was rendered at the requested ${dpi} DPI${firstPage ? ` (${firstPage.width} × ${firstPage.height} px on page 1)` : ""} and encoded as ${format === "png" ? "lossless PNG" : "JPEG at quality 0.9"}.`,
-      ...(firstPage && Math.max(firstPage.width, firstPage.height) < Math.round(dpi / 72 * 792) ? ["The safe per-page pixel budget capped the resolution below the requested DPI for this page size."] : []),
-    ],
-  });
-  zipped.fill(0);
-  files.length = 0;
-  return result;
-}
+export type ImagePageLayout = "image" | "a4-portrait" | "a4-landscape";
 
-export async function imagesToPdf(files: readonly File[], onProgress?: Progress) {
+/** A4 in PDF points (210 × 297 mm), portrait. */
+const A4_PORTRAIT: [number, number] = [595.28, 841.89];
+const A4_MARGIN = 24;
+
+export async function imagesToPdf(files: readonly File[], layout: ImagePageLayout = "image", onProgress?: Progress) {
   const start = performance.now();
   const input = await validateImagesToPdf(files);
   try {
@@ -256,17 +152,33 @@ export async function imagesToPdf(files: readonly File[], onProgress?: Progress)
     const { bytes, format, file } = input[index];
     const dimensions = readImageDimensions(bytes, format);
     if (!dimensions || !dimensions.width || !dimensions.height || dimensions.width * dimensions.height > MAX_IMAGE_PIXELS) throw new Error(`${file.name}: image dimensions are invalid or exceed the safe pixel limit.`);
-    let image = format === "png" ? await out.embedPng(bytes) : await out.embedJpg(bytes);
+    // The original encoded bytes are embedded as they are: no re-compression and no quality loss.
+    const image = format === "png" ? await out.embedPng(bytes) : await out.embedJpg(bytes);
     if (image.width !== dimensions.width || image.height !== dimensions.height) throw new Error(`${file.name}: the decoded image dimensions did not match the file header.`);
     totalPixels += image.width * image.height;
     if (totalPixels > 80_000_000) throw new Error("The selected images exceed the combined pixel-memory limit.");
-    const page = out.addPage([image.width, image.height]);
-    page.drawImage(image, { x: 0, y: 0, width: image.width, height: image.height });
-    image = undefined as never;
+    if (layout === "image") {
+      const page = out.addPage([image.width, image.height]);
+      page.drawImage(image, { x: 0, y: 0, width: image.width, height: image.height });
+    } else {
+      const [pageWidth, pageHeight] = layout === "a4-landscape" ? [A4_PORTRAIT[1], A4_PORTRAIT[0]] : A4_PORTRAIT;
+      const page = out.addPage([pageWidth, pageHeight]);
+      const scale = Math.min((pageWidth - A4_MARGIN * 2) / image.width, (pageHeight - A4_MARGIN * 2) / image.height);
+      const width = image.width * scale;
+      const height = image.height * scale;
+      page.drawImage(image, { x: (pageWidth - width) / 2, y: (pageHeight - height) / 2, width, height });
+    }
     onProgress?.(index + 1, input.length, `Adding image ${index + 1} of ${input.length}`);
   }
   const result = await out.save({ useObjectStreams: true, addDefaultPage: false, objectsPerTick: 40 });
-  return makeResult(input.reduce((n, item) => n + item.bytes.length, 0), result, `${safeBaseName(files[0]?.name ?? "images")}-combined.pdf`, "application/pdf", start, { pagesOrSlides: input.length });
+  return makeResult(input.reduce((n, item) => n + item.bytes.length, 0), result, `${safeBaseName(files[0]?.name ?? "images")}-combined.pdf`, "application/pdf", start, {
+    pagesOrSlides: input.length,
+    notices: [
+      layout === "image"
+        ? "Each PDF page is exactly the size of its image, and the image's original bytes are embedded without re-compression."
+        : `Each image is placed on its own A4 ${layout === "a4-landscape" ? "landscape" : "portrait"} page, scaled to fit inside a ${A4_MARGIN} pt margin and centred. The image's original bytes are embedded without re-compression.`,
+    ],
+  });
   } finally { input.forEach((item) => item.bytes.fill(0)); }
 }
 

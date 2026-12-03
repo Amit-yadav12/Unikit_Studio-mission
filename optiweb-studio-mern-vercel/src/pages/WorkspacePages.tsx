@@ -91,7 +91,7 @@ export function SettingsPage() {
 
 const TOOLS = [
   { title: "Image Optimizer", desc: "Convert to WebP, AVIF, JPEG or PNG and compare real output bytes.", href: "/app/images", icon: ImageDown, where: "runs in this browser" },
-  { title: "PDF & PowerPoint Studio", desc: "Compress, merge, split and convert PDFs and modern PowerPoint files locally.", href: "/app/documents", icon: FileStack, where: "runs in this browser" },
+  { title: "PDF & PowerPoint Studio", desc: "Compress, merge and convert PDFs and modern PowerPoint files locally.", href: "/app/documents", icon: FileStack, where: "runs in this browser" },
   { title: "Font Optimizer", desc: "Find and patch @font-face rules that lack font-display.", href: "/app/fonts", icon: FileCode2, where: "runs in this browser" },
   { title: "Website Health Audit", desc: "Inspect performance, links, accessibility signals, resources and local assets.", href: "/app/audit", icon: Globe, where: "URL audit on server · selected files local" },
 ] as const;

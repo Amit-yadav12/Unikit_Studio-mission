@@ -59,7 +59,9 @@ try {
   await render(() => root.render(React.createElement(ToastProvider, null, React.createElement(DocumentsStudio))));
   assert.ok(await waitFor(() => document.querySelector("#documents-file")));
   check("the initial operation clearly states local processing", text().includes("On-device") && text().includes("No document bytes"));
-  check("the document studio keeps nine independently selectable operations, including PDF text export", document.querySelectorAll('button[aria-pressed]').length === 9 && text().includes("Extract PDF text"));
+  const operationLabels = [...document.querySelectorAll("button[aria-pressed]")].map((button) => button.textContent.replace(/\s+/g, " ").trim());
+  check("the document studio offers exactly six independently selectable tools", operationLabels.length === 6 && ["Compress PDF", "Merge PDFs", "Images to PDF", "PDF to PPTX", "Optimize PowerPoint", "PowerPoint to PDF"].every((title) => operationLabels.some((label) => label.includes(title))), operationLabels.map((label) => label.slice(0, 40)).join(" | "));
+  check("the removed page-editing, page-image and text-extraction tools are gone from the product", !text().includes("Manage PDF pages") && !text().includes("PDF to images") && !text().includes("Extract PDF text"));
   check("PDF-to-PPTX is explicitly visual-only and discloses that editable reconstruction is unavailable", text().includes("PDF to PPTX · visual fidelity") && text().includes("slide contents are not editable") && text().includes("Editable reconstruction is not available"));
 
   const first = await createPdf([301, 302]);
@@ -102,18 +104,23 @@ try {
   check("the produced PDF is re-opened and its real page count verified in the result panel", verified && /3 pages/.test(verifyText), verifyText);
   check("the page preview panel is always present and labelled as local", text().includes("Preview before you process") && text().includes("counted and drawn from the real file"), text().slice(0, 300));
 
-  await selectOperation("Manage PDF pages");
-  check("the page-management operation is active", [...document.querySelectorAll('button[aria-pressed="true"]')].some((button) => button.textContent.includes("Manage PDF pages")), text().slice(0, 400));
-  await choosePdfFiles([first]);
-  check("the selected PDF is ready for page management", text().includes("ui-fixture.pdf") && text().includes("Page operation"), text().slice(0, 400));
-  const pageInput = document.querySelector("#pdf-page-selection");
-  check("page management presents a 1-based page-selection field", pageInput?.value === "1" && pageInput.placeholder === "1,3-5");
-  await processAndWait("ui-fixture-pages-selected.pdf");
-  const outputButton = [...document.querySelectorAll("button")].find((button) => button.textContent.includes("Download locally"));
-  await render(() => outputButton.dispatchEvent(new dom.window.MouseEvent("click", { bubbles: true })));
-  const reordered = downloads.at(-1);
-  const reorderedPdf = await PDFDocument.load(await reordered.blob.arrayBuffer());
-  check("default page extraction result downloads as a valid one-page PDF", reorderedPdf.getPageCount() === 1 && reorderedPdf.getPage(0).getWidth() === 301, `${reorderedPdf.getPageCount()} pages at widths ${reorderedPdf.getPages().map((page) => page.getWidth()).join(", ")}`);
+  await selectOperation("Merge PDFs");
+  await choosePdfFiles([first, second]);
+  const orderList = document.querySelector('[data-testid="document-order"]');
+  const orderLabels = [...(orderList?.querySelectorAll("li") ?? [])].map((row) => row.textContent.replace(/\s+/g, " ").trim());
+  check("the merge order is listed explicitly, one numbered row per PDF", Boolean(orderList) && orderLabels.length === 2 && orderLabels[0].startsWith("1") && orderLabels[1].startsWith("2") && orderLabels[0].includes("1 KB") && orderLabels[1].includes("837 B"), orderLabels.join(" | "));
+  const earlierButtons = [...document.querySelectorAll('[data-testid="document-order"] button[aria-label$="earlier"]')];
+  const laterButtons = [...document.querySelectorAll('[data-testid="document-order"] button[aria-label$="later"]')];
+  check("the first row cannot move up and the last cannot move down; both others can move", earlierButtons.length === 2 && earlierButtons[0].disabled && !earlierButtons[1].disabled && !laterButtons[0].disabled && laterButtons[1].disabled);
+  await render(() => laterButtons[0].dispatchEvent(new dom.window.MouseEvent("click", { bubbles: true })));
+  const reorderedLabels = [...document.querySelectorAll('[data-testid="document-order"] li')].map((row) => row.textContent.replace(/\s+/g, " ").trim());
+  check("a one-step control changes the merge order, and the list shows the new order", reorderedLabels[0].startsWith("1") && reorderedLabels[0].includes("837 B") && reorderedLabels[1].includes("1 KB"), reorderedLabels.join(" | "));
+  await processAndWait("ui-fixture-merged.pdf");
+  const mergedButton = [...document.querySelectorAll("button")].find((button) => button.textContent.includes("Download locally"));
+  await render(() => mergedButton.dispatchEvent(new dom.window.MouseEvent("click", { bubbles: true })));
+  const reorderedMerge = downloads.at(-1);
+  const reorderedPdf = await PDFDocument.load(await reorderedMerge.blob.arrayBuffer());
+  check("the produced PDF follows the visible order: 3 pages with the width-401 page first", reorderedPdf.getPageCount() === 3 && reorderedPdf.getPage(0).getWidth() === 401, `${reorderedPdf.getPageCount()} pages at widths ${reorderedPdf.getPages().map((page) => page.getWidth()).join(", ")}`);
 
   const networkWasClean = network.length === 0;
   check("document workflows used no network API", networkWasClean, JSON.stringify(network));

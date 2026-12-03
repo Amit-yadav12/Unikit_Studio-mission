@@ -9,7 +9,7 @@ export default function DocumentsPage() {
         <PageHeader
           eyebrow="Documents"
           title="PDF & PowerPoint Studio"
-          description="Compress, convert and export PDF and modern PowerPoint files. Every document stays on this device; visual conversions and fidelity limits are shown clearly."
+          description="Six local tools: compress or merge PDFs, build a PDF from images, convert PDFs to visual slides and back, and shrink presentations. Every document stays on this device; page counts, sizes and fidelity limits are measured and shown."
         />
         <DocumentsStudio />
       </div>

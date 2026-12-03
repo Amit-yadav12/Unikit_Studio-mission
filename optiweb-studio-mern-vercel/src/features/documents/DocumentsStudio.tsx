@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { Archive, ArrowDownToLine, ArrowLeftRight, Check, FileImage, FileOutput, FileStack, FileText, Images, LoaderCircle, LockKeyhole, ShieldCheck, Sparkles, X } from "lucide-react";
+import { Archive, ArrowDown, ArrowDownToLine, ArrowLeftRight, ArrowUp, Check, FileOutput, FileStack, FileText, Images, LoaderCircle, LockKeyhole, ShieldCheck, Sparkles, X } from "lucide-react";
 import { Panel, PanelHeader } from "@/components/ui/Layout";
 import { StatusBadge } from "@/components/ui/Feedback";
 import { formatBytes, formatSavingsPercent } from "@/lib/format";
@@ -13,14 +13,11 @@ type Operation = { id: DocumentOperation; title: string; detail: string; accepts
 
 const OPERATIONS: Operation[] = [
   { id: "compress-pdf", title: "Compress PDF", detail: "Lossless rewrite or balanced, raster-based reduction.", accepts: ".pdf,application/pdf", icon: FileText },
-  { id: "merge-pdf", title: "Merge PDFs", detail: "Combine multiple PDFs in the order you select.", accepts: ".pdf,application/pdf", icon: FileStack, multi: true },
-  { id: "manage-pdf-pages", title: "Manage PDF pages", detail: "Reorder, extract, rotate, remove or split pages without rasterizing them.", accepts: ".pdf,application/pdf", icon: FileText },
-  { id: "pdf-to-images", title: "PDF to images", detail: "Export each page as a PNG or JPEG, in order.", accepts: ".pdf,application/pdf", icon: FileImage },
-  { id: "images-to-pdf", title: "Images to PDF", detail: "Combine PNG and JPEG images into one PDF.", accepts: ".png,.jpg,.jpeg,image/png,image/jpeg", icon: Images, multi: true },
+  { id: "merge-pdf", title: "Merge PDFs", detail: "Combine multiple PDFs in the order you set.", accepts: ".pdf,application/pdf", icon: FileStack, multi: true },
+  { id: "images-to-pdf", title: "Images to PDF", detail: "Combine PNG and JPEG images into one PDF, in the order you set.", accepts: ".png,.jpg,.jpeg,image/png,image/jpeg", icon: Images, multi: true },
   { id: "pdf-to-pptx", title: "PDF to PPTX · visual fidelity", detail: "One high-resolution page image per slide preserves appearance; slide contents are not editable. Editable reconstruction is not available.", accepts: ".pdf,application/pdf", icon: FileOutput },
   { id: "compress-pptx", title: "Optimize PowerPoint", detail: "Reduce supported embedded raster images safely.", accepts: ".pptx,application/vnd.openxmlformats-officedocument.presentationml.presentation", icon: Archive },
   { id: "pptx-to-pdf", title: "PowerPoint to PDF", detail: "Render supported slides as a static visual PDF.", accepts: ".pptx,application/vnd.openxmlformats-officedocument.presentationml.presentation", icon: ArrowLeftRight },
-  { id: "pdf-to-text", title: "Extract PDF text", detail: "Export selectable PDF text page by page. Scanned pages need OCR, which is not included.", accepts: ".pdf,application/pdf", icon: FileText },
 ];
 
 function saveBlob(blob: Blob, name: string) {
@@ -46,14 +43,10 @@ export function DocumentsStudio() {
   const [file, setFile] = useState<File | null>(null);
   const [images, setImages] = useState<File[]>([]);
   const [pdfFiles, setPdfFiles] = useState<File[]>([]);
-  const [pageAction, setPageAction] = useState<"reorder-extract" | "rotate" | "delete" | "split">("reorder-extract");
-  const [pageSelection, setPageSelection] = useState("1");
-  const [rotationDegrees, setRotationDegrees] = useState<90 | 180 | 270>(90);
   const [pdfMode, setPdfMode] = useState<DocumentCompressionMode>("balanced");
   const [pptxMode, setPptxMode] = useState<DocumentCompressionMode>("balanced");
   const [pptxPdfMode, setPptxPdfMode] = useState<PowerPointPdfMode>("balanced");
-  const [imageFormat, setImageFormat] = useState<"png" | "jpeg">("png");
-  const [imageDpi, setImageDpi] = useState<96 | 150 | 200 | 300>(200);
+  const [imageLayout, setImageLayout] = useState<"image" | "a4-portrait" | "a4-landscape">("image");
   const [pdfSlideEdge, setPdfSlideEdge] = useState<2000 | 2800>(2000);
   const [progress, setProgress] = useState("");
   const [working, setWorking] = useState(false);
@@ -112,25 +105,19 @@ export function DocumentsStudio() {
     };
     try {
       let outcome: DocumentResult;
-      if (operation === "pdf-to-text") {
-        const processors = await import("./pdfProcessors");
-        outcome = await processors.pdfToText(file!, onProgress);
-      } else if (operation === "compress-pptx") {
+      if (operation === "compress-pptx") {
         const processors = await import("./pptxCompress");
         outcome = await processors.compressPptx(file!, pptxMode, onProgress);
       } else if (operation === "pptx-to-pdf") {
         const processors = await import("./pptxProcessors");
         outcome = await processors.pptxToPdf(file!, pptxPdfMode, onProgress);
-      } else if (operation === "merge-pdf" || operation === "manage-pdf-pages") {
+      } else if (operation === "merge-pdf") {
         const processors = await import("./pdfPageProcessors");
-        outcome = operation === "merge-pdf"
-          ? await processors.mergePdfs(pdfFiles, onProgress)
-          : await processors.editPdfPages(file!, pageAction, pageSelection, rotationDegrees, onProgress);
+        outcome = await processors.mergePdfs(pdfFiles, onProgress);
       } else {
         const processors = await import("./pdfProcessors");
         if (operation === "compress-pdf") outcome = await processors.compressPdf(file!, pdfMode, onProgress);
-        else if (operation === "pdf-to-images") outcome = await processors.pdfToImages(file!, imageFormat, onProgress, imageDpi);
-        else if (operation === "images-to-pdf") outcome = await processors.imagesToPdf(images, onProgress);
+        else if (operation === "images-to-pdf") outcome = await processors.imagesToPdf(images, imageLayout, onProgress);
         else outcome = await processors.pdfToPptx(file!, onProgress, pdfSlideEdge);
       }
       setResult(outcome);
@@ -148,6 +135,21 @@ export function DocumentsStudio() {
     void verifyDocumentOutput(result).then((outcome) => { if (!cancelled) setVerification(outcome); });
     return () => { cancelled = true; };
   }, [result]);
+
+  /** Moves one selected file earlier or later in the order that will be used. */
+  function moveChoice(index: number, delta: number) {
+    const move = <T,>(list: T[]): T[] => {
+      const next = [...list];
+      const target = index + delta;
+      if (target < 0 || target >= next.length) return next;
+      const [entry] = next.splice(index, 1);
+      next.splice(target, 0, entry);
+      return next;
+    };
+    if (operation === "merge-pdf") setPdfFiles(move);
+    else setImages(move);
+    setResult(null);
+  }
 
   function download() {
     if (!result) return;
@@ -194,7 +196,27 @@ export function DocumentsStudio() {
           </label>
           {chosenFiles.length > 0 && <div className="mt-3 flex items-center justify-between gap-3 text-xs text-muted"><span>{operation === "merge-pdf" ? `${pdfFiles.length} PDFs · ${formatBytes(inputBytes)} total` : current.multi ? `${images.length} images · ${formatBytes(inputBytes)} total` : chosenFiles[0].name}</span><button type="button" onClick={() => { setFile(null); setImages([]); setPdfFiles([]); setResult(null); if (inputRef.current) inputRef.current.value = ""; }} className="inline-flex items-center gap-1 text-ink-soft hover:text-danger" disabled={working}><X className="size-3.5" aria-hidden />Remove</button></div>}
 
-          {operation === "manage-pdf-pages" && <fieldset className="mt-4 border border-line p-3"><legend className="px-1 text-xs font-medium text-ink">Page operation</legend><div className="grid gap-3 sm:grid-cols-2"><label className="flex flex-col gap-1 text-xs font-medium text-ink" htmlFor="pdf-page-action">Action<select id="pdf-page-action" value={pageAction} onChange={(event) => setPageAction(event.target.value as typeof pageAction)} className="h-9 border border-line-strong bg-surface px-2 text-sm font-normal"><option value="reorder-extract">Reorder / extract selected pages</option><option value="rotate">Rotate selected pages clockwise</option><option value="delete">Delete selected pages</option><option value="split">Split into multiple PDFs</option></select></label>{pageAction === "rotate" && <label className="flex flex-col gap-1 text-xs font-medium text-ink" htmlFor="pdf-page-rotation">Rotation<select id="pdf-page-rotation" value={rotationDegrees} onChange={(event) => setRotationDegrees(Number(event.target.value) as 90 | 180 | 270)} className="h-9 border border-line-strong bg-surface px-2 text-sm font-normal"><option value={90}>90°</option><option value={180}>180°</option><option value={270}>270°</option></select></label>}<label className="flex flex-col gap-1 text-xs font-medium text-ink sm:col-span-2" htmlFor="pdf-page-selection">Pages (1-based)<input id="pdf-page-selection" value={pageSelection} onChange={(event) => setPageSelection(event.target.value)} placeholder={pageAction === "split" ? "1-3;4-6" : "1,3-5"} className="h-9 border border-line-strong bg-surface px-2 font-mono text-sm font-normal"/><span className="font-normal text-muted">{pageAction === "reorder-extract" ? "Output follows this exact order; omit pages to extract a subset." : pageAction === "delete" ? "These pages are removed. At least one page must remain." : pageAction === "rotate" ? "Selected pages rotate clockwise; other pages remain unchanged." : "Separate output ranges with semicolons. Ranges must cover every page exactly once; each part downloads together in a verified ZIP."}</span></label></div></fieldset>}
+          {(operation === "merge-pdf" || operation === "images-to-pdf") && chosenFiles.length > 1 && (
+            <div className="mt-3 border border-line" data-testid="document-order">
+              <p className="border-b border-line bg-surface-sunken/45 px-3 py-1.5 text-2xs font-medium tracking-[0.08em] text-muted uppercase">{operation === "merge-pdf" ? "Merge order · first file first" : "Page order · first image first"}</p>
+              <ol className="divide-y divide-line">
+                {chosenFiles.map((entry, index) => (
+                  <li key={`${entry.name}-${entry.size}-${index}`} className="flex items-center gap-2 px-3 py-1.5 text-xs">
+                    <span className="w-4 shrink-0 font-mono text-muted tnum">{index + 1}</span>
+                    <span className="min-w-0 flex-1 truncate text-ink" title={entry.name}>{entry.name}</span>
+                    <span className="shrink-0 font-mono text-2xs text-muted">{formatBytes(entry.size)}</span>
+                    <button type="button" onClick={() => moveChoice(index, -1)} disabled={index === 0 || working} aria-label={`Move ${entry.name} earlier`} className="grid size-6 place-items-center border border-line text-ink-soft hover:bg-surface-sunken disabled:opacity-35"><ArrowUp className="size-3" aria-hidden /></button>
+                    <button type="button" onClick={() => moveChoice(index, 1)} disabled={index === chosenFiles.length - 1 || working} aria-label={`Move ${entry.name} later`} className="grid size-6 place-items-center border border-line text-ink-soft hover:bg-surface-sunken disabled:opacity-35"><ArrowDown className="size-3" aria-hidden /></button>
+                  </li>
+                ))}
+              </ol>
+            </div>
+          )}
+          {operation === "images-to-pdf" && <fieldset className="mt-4"><legend className="mb-2 text-xs font-medium text-ink">Page size</legend><div className="grid gap-2 sm:grid-cols-3">
+            <label className={`flex cursor-pointer gap-2 border p-3 ${imageLayout === "image" ? "border-accent-border bg-accent-soft/30" : "border-line bg-surface"}`}><input type="radio" name="image-layout" checked={imageLayout === "image"} onChange={() => setImageLayout("image")} /><span><span className="block text-xs font-semibold text-ink">Match each image</span><span className="mt-1 block text-2xs leading-relaxed text-muted">Every page is exactly as large as its image: no borders, no scaling.</span></span></label>
+            <label className={`flex cursor-pointer gap-2 border p-3 ${imageLayout === "a4-portrait" ? "border-accent-border bg-accent-soft/30" : "border-line bg-surface"}`}><input type="radio" name="image-layout" checked={imageLayout === "a4-portrait"} onChange={() => setImageLayout("a4-portrait")} /><span><span className="block text-xs font-semibold text-ink">A4 portrait</span><span className="mt-1 block text-2xs leading-relaxed text-muted">Each image is scaled to fit an A4 page with a 24 pt margin and centred.</span></span></label>
+            <label className={`flex cursor-pointer gap-2 border p-3 ${imageLayout === "a4-landscape" ? "border-accent-border bg-accent-soft/30" : "border-line bg-surface"}`}><input type="radio" name="image-layout" checked={imageLayout === "a4-landscape"} onChange={() => setImageLayout("a4-landscape")} /><span><span className="block text-xs font-semibold text-ink">A4 landscape</span><span className="mt-1 block text-2xs leading-relaxed text-muted">The same fit, on landscape A4 pages. Good for wide screenshots.</span></span></label>
+          </div><p className="mt-2 text-2xs text-muted">PNG and JPEG bytes are embedded exactly as they are: nothing is re-compressed, so quality is unchanged.</p></fieldset>}
           {operation === "compress-pdf" && <fieldset className="mt-4"><legend className="mb-2 text-xs font-medium text-ink">Compression approach</legend><div className="grid gap-2 sm:grid-cols-3">
             <label className={`flex cursor-pointer gap-2 border p-3 ${pdfMode === "lossless" ? "border-accent-border bg-accent-soft/30" : "border-line bg-surface"}`}><input type="radio" name="pdf-compression" checked={pdfMode === "lossless"} onChange={() => setPdfMode("lossless")} /><span><span className="block text-xs font-semibold text-ink">Maximum quality · lossless</span><span className="mt-1 block text-2xs leading-relaxed text-muted">Keeps page content; may not reduce a compact file.</span><span className="mt-1 block font-mono text-2xs text-muted">structure rebuild · no raster</span></span></label>
             <label className={`flex cursor-pointer gap-2 border p-3 ${pdfMode === "balanced" ? "border-accent-border bg-accent-soft/30" : "border-line bg-surface"}`}><input type="radio" name="pdf-compression" checked={pdfMode === "balanced"} onChange={() => setPdfMode("balanced")} /><span><span className="block text-xs font-semibold text-ink">Balanced · recommended</span><span className="mt-1 block text-2xs leading-relaxed text-muted">Tries high quality first, then steps down only if needed. Rasterizes pages; text/forms are not preserved.</span><span className="mt-1 block font-mono text-2xs text-muted">2,200 px · JPEG 78% → 1,800 px · 68% → 1,400 px · 56%</span></span></label>
@@ -214,7 +236,6 @@ export function DocumentsStudio() {
             <label className={`flex cursor-pointer gap-2 border p-3 ${pdfSlideEdge === 2000 ? "border-accent-border bg-accent-soft/30" : "border-line bg-surface"}`}><input type="radio" name="pdf-slide-edge" checked={pdfSlideEdge === 2000} onChange={() => setPdfSlideEdge(2000)} /><span><span className="block text-xs font-semibold text-ink">Balanced · 2,000 px</span><span className="mt-1 block text-2xs leading-relaxed text-muted">Sharper than screen size for a 16:9 slide, with a moderate deck size.</span></span></label>
             <label className={`flex cursor-pointer gap-2 border p-3 ${pdfSlideEdge === 2800 ? "border-accent-border bg-accent-soft/30" : "border-line bg-surface"}`}><input type="radio" name="pdf-slide-edge" checked={pdfSlideEdge === 2800} onChange={() => setPdfSlideEdge(2800)} /><span><span className="block text-xs font-semibold text-ink">Maximum · 2,800 px</span><span className="mt-1 block text-2xs leading-relaxed text-muted">Closest to print: a larger deck, with each page rendered at up to 2,800 px on its longest edge.</span></span></label>
           </div><p className="mt-2 text-2xs text-muted">Pages are still images inside slides. Text is not editable, so this is fidelity of appearance, not reconstruction.</p></fieldset>}
-          {operation === "pdf-to-images" && <div className="mt-4 grid gap-3 sm:grid-cols-2"><div><label htmlFor="document-image-format" className="mb-1.5 block text-xs font-medium text-ink">Export image format</label><select id="document-image-format" value={imageFormat} onChange={(event) => setImageFormat(event.target.value as "png" | "jpeg")} className="h-9 w-full border border-line-strong bg-surface px-2 text-sm text-ink"><option value="png">PNG · lossless, larger</option><option value="jpeg">JPEG · smaller, white background</option></select></div><div><label htmlFor="document-image-dpi" className="mb-1.5 block text-xs font-medium text-ink">Resolution</label><select id="document-image-dpi" value={imageDpi} onChange={(event) => setImageDpi(Number(event.target.value) as 96 | 150 | 200 | 300)} className="h-9 w-full border border-line-strong bg-surface px-2 text-sm text-ink"><option value={96}>96 DPI · screen</option><option value={150}>150 DPI · web / slides</option><option value={200}>200 DPI · recommended</option><option value={300}>300 DPI · print</option></select></div><p className="text-2xs text-muted sm:col-span-2">Rendering uses the page's true size: an A4 page at 200 DPI is 1654 × 2339 px. The safe per-page pixel budget can cap very large pages, and the result says so.</p></div>}
           {error && <div role="alert" className="mt-4 border border-danger-border bg-danger-soft px-3 py-2.5 text-xs leading-relaxed text-danger">{error}</div>}
           {working && <div className="mt-4 flex items-center gap-2 border border-accent-border bg-accent-soft/30 px-3 py-2.5 text-xs text-accent-hover" role="status" aria-live="polite"><LoaderCircle className="size-4 animate-spin" aria-hidden />{progress || "Processing locally…"}</div>}
           <div className="mt-4 flex flex-wrap items-center gap-2">
