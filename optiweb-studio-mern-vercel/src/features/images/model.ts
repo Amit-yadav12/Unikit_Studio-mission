@@ -64,7 +64,7 @@ export type FinalFile = {
 export function settingsKey(settings: OptimizeSettings): string {
   const multi = settings.strategy !== "single";
   const edit = settings.edit ?? DEFAULT_IMAGE_EDIT;
-  return [settings.strategy, multi ? "*" : settings.format, settings.quality, settings.maxWidth ?? "-", settings.maxHeight ?? "-", edit.rotation, edit.flipHorizontal ? 1 : 0, edit.flipVertical ? 1 : 0, edit.cropAspect].join("|");
+  return [settings.strategy, multi ? "*" : settings.format, settings.quality, settings.maxWidth ?? "-", settings.maxHeight ?? "-", JSON.stringify(edit)].join("|");
 }
 
 /** The converted candidate the strategy chose, whether or not the user then preferred the original. Null when the strategy itself kept the original. */

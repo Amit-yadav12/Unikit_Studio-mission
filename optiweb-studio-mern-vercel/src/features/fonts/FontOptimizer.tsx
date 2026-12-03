@@ -39,6 +39,35 @@ export function FontOptimizer({ initialPolicy }: { initialPolicy: FontDisplayPol
     if (copiedTimer.current) clearTimeout(copiedTimer.current);
   }, []);
 
+  // Keep findings and the validated patch in sync with the editor and policy.
+  // Parsing is debounced to keep larger (up to 500 KB) stylesheets responsive.
+  useEffect(() => {
+    const timer = setTimeout(() => {
+      if (!css.trim()) {
+        setAnalysis(null);
+        setPatched(null);
+        setFailure(null);
+        return;
+      }
+      try {
+        const nextAnalysis = analyzeCss(css, policy);
+        const nextPatch = patchFontDisplay(css, policy);
+        setAnalysis(nextAnalysis);
+        setPatched(nextPatch);
+        setFailure(null);
+      } catch (error) {
+        setAnalysis(null);
+        setPatched(null);
+        setFailure(
+          error instanceof CssInputError
+            ? { message: error.message, hint: error.code === "too_large" ? "Analyse the part of the stylesheet that holds the @font-face rules." : undefined }
+            : { message: "The stylesheet could not be processed.", hint: "Your CSS is preserved in the editor." },
+        );
+      }
+    }, 220);
+    return () => clearTimeout(timer);
+  }, [css, policy]);
+
   const updateCss = (value: string) => {
     setCss(value);
   };
@@ -233,7 +262,7 @@ export function FontOptimizer({ initialPolicy }: { initialPolicy: FontDisplayPol
             <PanelHeader
               id="analysis"
               title="Analysis"
-              description="Findings come from the parsed stylesheet, not from pattern matching."
+              description="Live analysis and the validated font-display patch update as the stylesheet or policy changes."
               meta={
                 analysis ? (
                   <StatusBadge tone={analysis.parseErrors.length ? "danger" : analysis.missingFontDisplay > 0 ? "warn" : "ok"}>

@@ -19,10 +19,11 @@ process.on("unhandledRejection", (error) => { crashed(error); process.exit(1); }
 
 const model = await import("../src/features/images/model.ts");
 const plan = await import("../src/features/images/engine/plan.ts");
+const { DEFAULT_IMAGE_EDIT } = await import("../src/features/images/engine/edit.ts");
 const { formatBytes, formatSavingsPercent } = await import("../src/lib/format.ts");
 
 const blobOf = (size, type = "image/webp") => new Blob([new Uint8Array(size)], { type });
-const settings = { format: "webp", quality: 78, maxWidth: null, maxHeight: null, strategy: "single" };
+const settings = { format: "webp", quality: 78, maxWidth: null, maxHeight: null, strategy: "single", edit: DEFAULT_IMAGE_EDIT };
 
 let ids = 0;
 /** A queue item as the screen holds it. `sizes` are the byte counts of the encoded candidates, null for one that failed. */
@@ -139,7 +140,7 @@ section("batch totals: sums of real sizes, over the files that have a result");
 section("a result knows which settings made it");
 {
   const key = model.settingsKey;
-  check("in single mode, changing the format, quality or a size limit makes a result out of date", new Set([key(settings), key({ ...settings, format: "avif" }), key({ ...settings, quality: 60 }), key({ ...settings, maxWidth: 1_200 }), key({ ...settings, maxHeight: 800 })]).size === 5);
+  check("in single mode, changing the format, quality, size limits or any edit makes a result out of date", new Set([settings, { ...settings, format: "avif" }, { ...settings, quality: 60 }, { ...settings, maxWidth: 1_200 }, { ...settings, maxHeight: 800 }, { ...settings, edit: { ...settings.edit, brightness: 120 } }, { ...settings, edit: { ...settings.edit, sharpness: 20 } }].map(key)).size === 7);
   check("in a comparison, the format control has no effect, so changing it does not", key({ ...settings, strategy: "best-effort", format: "webp" }) === key({ ...settings, strategy: "best-effort", format: "png" }));
   check("changing the strategy does", new Set([key(settings), key({ ...settings, strategy: "best-effort" }), key({ ...settings, strategy: "no-regression" })]).size === 3);
   const done = item(photo, { sizes: [100] });

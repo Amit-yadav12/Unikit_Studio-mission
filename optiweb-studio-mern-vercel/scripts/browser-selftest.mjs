@@ -376,6 +376,41 @@ try {
   let rows = await queue(tab);
   check("the file is accepted after a check of its contents", rows.length === 1 && rows[0].status === "ready" && rows[0].text.includes("JPEG") && rows[0].text.includes("800 × 600"), JSON.stringify(rows));
   check("selecting and checking the file caused no request at all", caused(p1Mark).length === 0, listed(caused(p1Mark)));
+  await tab.waitForFunction(() => {
+    const image = document.querySelector('[data-testid="live-image-preview"] img[alt^="Live edited preview"]');
+    return image?.tagName === "IMG" && image.complete && image.naturalWidth > 0;
+  }, { timeout: 60_000 });
+  const previewBeforeEdit = await tab.evaluate(async () => {
+    const image = document.querySelector('[data-testid="live-image-preview"] img[alt^="Live edited preview"]');
+    await image.decode();
+    const canvas = document.createElement("canvas");
+    canvas.width = 32; canvas.height = 32;
+    const context = canvas.getContext("2d");
+    context.drawImage(image, 0, 0, 32, 32);
+    const pixels = context.getImageData(0, 0, 32, 32).data;
+    const mean = Array.from(pixels).reduce((sum, value, index) => index % 4 === 3 ? sum : sum + value, 0) / (32 * 32 * 3);
+    return { src: image.getAttribute("src"), width: image.naturalWidth, height: image.naturalHeight, mean, compare: Boolean(document.querySelector('[data-testid="live-image-preview"] input[aria-label="Comparison position"]')), estimate: document.querySelector('[data-testid="live-image-preview"]')?.textContent.includes("rough full-size file estimate") };
+  });
+  check("the real image worker renders a small edited preview without replacing the original", previewBeforeEdit.width <= 1100 && previewBeforeEdit.height <= 1100 && previewBeforeEdit.src.startsWith("blob:"), JSON.stringify(previewBeforeEdit));
+  check("the live view has a before/after slider and labels its full-size byte projection as an estimate", previewBeforeEdit.compare && previewBeforeEdit.estimate);
+  await clickButton(tab, "Resize & edit");
+  await setInput(tab, "#image-brightness", 150);
+  await tab.waitForFunction((previous) => {
+    const image = document.querySelector('[data-testid="live-image-preview"] img[alt^="Live edited preview"]');
+    return image?.tagName === "IMG" && image.complete && image.naturalWidth > 0 && image.getAttribute("src") !== previous;
+  }, { timeout: 60_000 }, previewBeforeEdit.src);
+  const previewAfterBrightness = await tab.evaluate(async () => {
+    const image = document.querySelector('[data-testid="live-image-preview"] img[alt^="Live edited preview"]');
+    await image.decode();
+    const canvas = document.createElement("canvas");
+    canvas.width = 32; canvas.height = 32;
+    const context = canvas.getContext("2d");
+    context.drawImage(image, 0, 0, 32, 32);
+    const pixels = context.getImageData(0, 0, 32, 32).data;
+    return Array.from(pixels).reduce((sum, value, index) => index % 4 === 3 ? sum : sum + value, 0) / (32 * 32 * 3);
+  });
+  check("changing brightness re-encodes a visibly brighter thumbnail immediately in the worker", previewAfterBrightness > previewBeforeEdit.mean, `${previewBeforeEdit.mean.toFixed(1)} → ${previewAfterBrightness.toFixed(1)}`);
+  await setInput(tab, "#image-brightness", 100);
   await optimize(tab);
   let table = await results(tab);
   check("the file was converted to WebP", table.length === 1 && table[0].format === "WebP" && table[0].kind === "smaller", JSON.stringify(table));
@@ -824,9 +859,15 @@ try {
   const secret = `secret-font-${randomBytes(6).toString("hex")}`;
   const css = `@font-face {\n  font-family: "${secret}";\n  src: url("/fonts/a.woff2") format("woff2");\n}\n@font-face {\n  font-family: "Kept";\n  src: url("/fonts/b.woff2");\n  font-display: optional;\n}\n.title { font-family: "${secret}", sans-serif; }\n`;
   await setInput(tab, "#css-editor", css);
-  await clickButton(tab, "Analyze", { exact: true });
   await tab.waitForFunction(() => document.body.innerText.includes("is missing font-display"));
-  check("the analysis finds the rule without font-display", await tab.evaluate((name) => document.body.innerText.includes(`@font-face for “${name}” is missing font-display`), secret));
+  check("the stylesheet is analysed live while editing, without pressing Analyze", await tab.evaluate((name) => document.body.innerText.includes(`@font-face for “${name}” is missing font-display`), secret));
+  check("the corrected stylesheet preview is generated live and validated before actions are offered", await tab.evaluate(() => document.body.innerText.includes("Before and after") && document.body.innerText.includes("font-display: swap;")));
+  await setSelect(tab, "#policy", "optional");
+  await tab.waitForFunction(() => document.querySelector('[aria-label="Optimized CSS"]')?.textContent.includes("font-display: optional;"));
+  check("changing the font-display policy updates the optimized stylesheet preview immediately", await tab.evaluate((name) => document.body.innerText.includes(`font-family: "${name}"`) && document.body.innerText.includes("font-display: optional;"), secret));
+  await setSelect(tab, "#policy", "swap");
+  await tab.waitForFunction(() => document.body.innerText.includes("font-display: swap;"));
+  await clickButton(tab, "Analyze", { exact: true });
   await clickButton(tab, "Apply font-display");
   await tab.waitForFunction(() => document.body.innerText.includes("Before and after"));
   const patched = await download(() => clickButton(tab, "Download CSS"));

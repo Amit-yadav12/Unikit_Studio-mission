@@ -8,7 +8,7 @@ page itself: selected files are never uploaded.
 | --- | --- | --- |
 | Image Optimizer | Re-encodes images to WebP, AVIF, JPEG or PNG, caps dimensions, reports real output sizes, builds a ZIP | Your browser (a Web Worker of the tab) |
 | PDF & PowerPoint Studio | Compresses, edits, merges and converts PDF/PPTX files, extracts selectable PDF text, checks real output sizes and creates local downloads | Your browser tab (memory only) |
-| Font Optimizer | Finds `@font-face` rules without `font-display`, shows the exact change, gives the patched stylesheet | Your browser |
+| Font Optimizer | Live-parses CSS, finds `@font-face` rules without `font-display`, and keeps the validated patched stylesheet preview in sync with policy changes | Your browser |
 | Website Health Audit | Checks public-page performance, HTTP(S) links and named assets; runs a bounded static axe-core check; also includes local asset-file analysis | Public URL checks on the server; selected local assets in your browser |
 
 Earlier versions uploaded images to a server and stored results. Normal file
@@ -82,9 +82,16 @@ tab and optimize an image.
   is not provided.
 - **Pixel adjustments:** brightness, contrast, saturation, exposure-style
   brightness, and a bounded-memory unsharp mask are available locally in the
-  worker. Exposure is a display-space approximation; sharpening can create
-  halos and does not recover lost detail. Undo/redo/reset and the existing
-  before/after result comparison is available when source and output aspect ratios match.
+  worker. A debounced live preview reuses the real decode/edit/encode pipeline
+  in a disposable worker, shows original and edited images side by side, and
+  provides a draggable comparison when framing matches. The thumbnail is capped
+  at 1,100 px on its longest side; its scaled byte projection is explicitly an
+  estimate. Optimize still creates the full-size output, whose actual byte count
+  is measured. Exposure is a display-space approximation; sharpening can create
+  halos and does not recover lost detail. Undo/redo/reset and before/after
+  comparison are available. AI enhancement, segmentation-based background
+  removal and background replacement are not enabled: no such engine is bundled
+  or simulated.
 - **Passport & ID photo maker:** available inside Image Optimizer for images
   already in its queue. Region/document sizes are editable, unverified starter
   values—not official rules. It provides manual crop positioning and transparent,

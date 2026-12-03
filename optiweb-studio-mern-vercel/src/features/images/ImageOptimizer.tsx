@@ -9,6 +9,7 @@ import { Field, Input, SegmentedControl } from "@/components/ui/Form";
 import { Panel, PanelHeader } from "@/components/ui/Layout";
 import { takeStagedFiles } from "@/features/assets/transfer";
 import { ImageReview } from "@/features/images/ImageReview";
+import { LiveImagePreview } from "@/features/images/LiveImagePreview";
 import { PassportPhotoMaker } from "@/features/images/PassportPhotoMaker";
 import { createImageEngine, type EngineJob, type ImageEngine } from "@/features/images/engine/engine";
 import { DEFAULT_IMAGE_EDIT, imageEditGeometry, type CropAspect, type ImageEditSettings, type UpscaleTarget } from "@/features/images/engine/edit";
@@ -373,6 +374,7 @@ export function ImageOptimizer({ engine: suppliedEngine, limits: suppliedLimits,
     ? `${items.filter((item) => item.status === "done").length} done, ${inWork.length} to go${current ? ` · ${current.stage ?? "working"}: ${current.file.name}` : ""}`
     : null;
   const stale = items.filter((item) => item.status === "done" && item.outcome?.settingsKey !== key).length;
+  const previewItem = items.find((item) => item.source && item.status !== "rejected" && item.status !== "cancelled") ?? null;
 
   return (
     <div className="optimizer-workflow flex flex-col gap-5">
@@ -465,6 +467,7 @@ export function ImageOptimizer({ engine: suppliedEngine, limits: suppliedLimits,
             </div>
           }
         />
+        {previewItem?.source ? <div className="mb-5"><LiveImagePreview file={previewItem.file} source={previewItem.source} edit={settings.edit ?? DEFAULT_IMAGE_EDIT} format={settings.format} strategy={settings.strategy} quality={settings.quality} maxWidth={settings.maxWidth} maxHeight={settings.maxHeight} /></div> : null}
         <div className="grid gap-5 lg:grid-cols-2">
           <Field label="Strategy" hint={STRATEGY_HINT[strategy]}>
             <SegmentedControl
