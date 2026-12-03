@@ -8,7 +8,7 @@ page itself: selected files are never uploaded.
 | --- | --- | --- |
 | Image Optimizer | Re-encodes images to WebP, AVIF, JPEG or PNG, caps dimensions, reports real output sizes, builds a ZIP | Your browser (a Web Worker of the tab) |
 | PDF & PowerPoint Studio | Compresses, edits, merges and converts PDF/PPTX files, extracts selectable PDF text, checks real output sizes and creates local downloads | Your browser tab (memory only) |
-| Font Optimizer | Finds `@font-face` rules without `font-display`, shows the exact change, gives the patched stylesheet | Your browser |
+| Font Optimizer | Live-parses CSS, finds `@font-face` rules without `font-display`, and keeps the validated patched stylesheet preview in sync with policy changes | Your browser |
 | Website Health Audit | Checks public-page performance, HTTP(S) links and named assets; runs a bounded static axe-core check; also includes local asset-file analysis | Public URL checks on the server; selected local assets in your browser |
 
 Earlier versions uploaded images to a server and stored results. Normal file
@@ -82,9 +82,21 @@ tab and optimize an image.
   is not provided.
 - **Pixel adjustments:** brightness, contrast, saturation, exposure-style
   brightness, and a bounded-memory unsharp mask are available locally in the
-  worker. Exposure is a display-space approximation; sharpening can create
-  halos and does not recover lost detail. Undo/redo/reset and the existing
-  before/after result comparison is available when source and output aspect ratios match.
+  worker. A debounced live preview reuses the real decode/edit/encode pipeline
+  in a disposable worker, shows original and edited images side by side, and
+  provides a draggable comparison when framing matches. It lives in the left-hand
+  workbench panel, which is filled before any file is chosen and offers one
+  thumbnail per queued image to switch what is being previewed. The thumbnail is
+  capped at 1,100 px on its longest side; its scaled byte projection is
+  explicitly an estimate. Optimize still creates the full-size output, whose
+  actual byte count is measured. The right-hand rail keeps the configuration and
+  a "This batch" panel of real readings (input bytes, measured output bytes,
+  measured change, originals kept, files not processed yet) visible while the
+  preview scrolls. Exposure is a display-space approximation; sharpening can create
+  halos and does not recover lost detail. Undo/redo/reset and before/after
+  comparison are available. AI enhancement, segmentation-based background
+  removal and background replacement are not enabled: no such engine is bundled
+  or simulated.
 - **Passport & ID photo maker:** available inside Image Optimizer for images
   already in its queue. Region/document sizes are editable, unverified starter
   values—not official rules. It provides manual crop positioning and transparent,
@@ -126,16 +138,19 @@ The PDF & PowerPoint Studio processes documents in browser memory. PDF and PPTX 
 - **PDF compression:** Balanced mode is selected by default. Maximum-quality/lossless mode rewrites the PDF structure without rasterizing; balanced mode retries at progressively lower raster resolution/JPEG quality only when needed to create a smaller file; smaller-file mode starts more aggressively. Raster modes can remove searchable text, vectors, form fields, accessibility structure and metadata. Outputs larger than the source are never presented as savings, and the original is retained when safe reduction fails.
 - **Merge PDFs:** Combines 2–10 validated PDFs in the chosen order, up to 15 MB each and 50 MB total, with no more than 200 resulting pages. Digitally signed inputs are refused.
 - **Manage PDF pages:** Reorders/extracts a chosen page sequence, rotates selected pages, deletes selected pages, or splits the complete document into up to 20 ordered page ranges in a local ZIP. Page content stays vector/text; copied pages can lose document-level bookmarks, scripts, signatures and some form relationships. Signed PDFs are refused.
-- **PDF pages to images:** Renders each page in order as PNG or JPEG and downloads the set as a local ZIP. The browser enforces a page/pixel cap.
+- **Page and slide previews:** Before processing, the studio counts the real pages or slides of the selected file, shows the page size in points and millimetres, and renders up to six real page thumbnails with the same PDF renderer used for export. Merge previews list each input with its page count and the resulting total. PowerPoint inputs are validated from their package first and report their slide count and fidelity notices. Previews are drawn in the tab; no file is sent anywhere to be previewed.
+- **PDF pages to images:** Renders each page in order as PNG or JPEG at a chosen 96, 150, 200 or 300 DPI. A PDF point is 1/72 inch, so the scale is exact; the per-page pixel budget and a 4,000 px longest edge can cap very large pages, and the result states the DPI and the first page's real pixel size. The set downloads as a local ZIP.
 - **Extract PDF text:** Exports selectable text to a UTF-8 `.txt` file with page separators. Reading order follows the PDF text layer, not visual layout; image-only scanned pages are reported because OCR is not included. Output is capped at 20 MB.
 - **Images to PDF:** Combines 1–20 signature-checked PNG/JPEG images, with a 15 MB aggregate input limit, 24 MP per image and 80 MP total, into a PDF.
-- **PDF to PowerPoint:** Each PDF page becomes a full-slide raster image. This is explicitly a visual deck, not editable text or PowerPoint objects.
+- **PDF to PowerPoint:** Each PDF page becomes a full-slide raster image, rendered at a chosen 2,000 px (balanced) or 2,800 px (maximum) longest edge and encoded as JPEG at quality 0.9. This is explicitly a visual deck, not editable text or PowerPoint objects; the result states the resolution and the first slide's page size.
 - **PowerPoint optimization:** Lossless mode only rebuilds the ZIP package and leaves every embedded image unchanged; balanced and smaller-file modes re-encode supported embedded PNG/JPEG images with different resolution/quality targets. Other package content is preserved. If the final PPTX is not strictly smaller, the original package is kept. Digital-signature packages are refused because any package edit would invalidate the signature.
 - **PowerPoint to PDF:** Uses a browser-compatible PPTX importer and renderer (not a slide-generation library), rendering each slide in order at native layout dimensions and capturing it as a static PDF page. Maximum quality targets up to 300 DPI where browser canvas and memory budgets allow; balanced and smaller-file modes use lower resolution/quality. The slide artwork is rasterized, so text is not selectable/searchable and vector content is not retained. External relationships are blocked. Renderer limitations can affect fonts, tables, charts, SmartArt, 3D effects and embedded objects; the output includes notices and should be reviewed. Animation, transitions, linked media and interactive content are not exported.
 
 Input signatures, file extensions and MIME types are cross-checked. PPTX ZIP central/local metadata, entry paths, duplicates, CRCs, XML parts and internal relationships are checked before use. XML entities/DOCTYPEs, path traversal, symbolic links, encrypted/split/ZIP64 packages and excessive archive expansion are refused. Macros are never executed. Rendering uses explicit page, slide and pixel budgets; workers, renderer resources, temporary buffers and download object URLs are cleaned up. Outputs and file names are never sent to an API, placed in browser storage, or retained as history.
 
-The `documents` suite verifies merge ordering, page extraction/reordering, rotation, deletion, split ZIP integrity, size/range errors, signatures and generated visual-slide structure. Browser release tests remain necessary to verify real downloads, canvas rendering and slide visuals across browsers; fixtures do not establish universal compatibility.
+Every produced PDF, PowerPoint or ZIP is re-opened in the tab after processing and its real page, slide or entry count is compared with the source count; the result panel reports that check as measured output verification and flags any mismatch instead of assuming success.
+
+The `documents` suite verifies merge ordering, page extraction/reordering, rotation, deletion, split ZIP integrity, size/range errors, signatures, output re-verification and generated visual-slide structure. Browser release tests remain necessary to verify real downloads, canvas rendering and slide visuals across browsers; fixtures do not establish universal compatibility.
 
 ## Website Health Audit
 

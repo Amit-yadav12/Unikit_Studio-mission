@@ -9,6 +9,7 @@ import {
   MAX_PDF_TEXT_BYTES,
   MAX_PDF_PAGES,
   MAX_PDF_RENDER_PAGES,
+  MAX_PAGE_PIXELS,
   TARGET_RASTER_EDGE,
 } from "./documentLimits";
 import { buildImageDeck, verifyImageDeck, type SlideRaster } from "./pptxPackage";
@@ -192,18 +193,24 @@ export async function compressPdf(file: File, mode: DocumentCompressionMode, onP
   }
 }
 
-export async function pdfToImages(file: File, format: "png" | "jpeg", onProgress?: Progress) {
+export async function pdfToImages(file: File, format: "png" | "jpeg", onProgress?: Progress, dpi = 200) {
   const start = performance.now();
   const { bytes, task, doc } = await loadPdf(file);
   const files = [];
   let outputBytes = 0;
   let pixels = 0;
+  let firstPage: { width: number; height: number } | null = null;
   try {
     if (doc.numPages > MAX_PDF_RENDER_PAGES) throw new Error(`Image export is limited to ${MAX_PDF_RENDER_PAGES} pages to protect browser memory.`);
     for (let pageNo = 1; pageNo <= doc.numPages; pageNo += 1) {
       const page = await doc.getPage(pageNo);
       const base = page.getViewport({ scale: 1 });
-      const viewport = page.getViewport({ scale: targetScale(base.width, base.height) });
+      // A PDF point is 1/72 inch, so the requested DPI is an exact scale factor.
+      // It is capped by the per-page pixel budget and a 4,000 px longest edge.
+      const wanted = Math.min(dpi / 72, 4_000 / Math.max(base.width, base.height));
+      const safe = Math.min(wanted, Math.sqrt(MAX_PAGE_PIXELS / (base.width * base.height)));
+      const viewport = page.getViewport({ scale: Math.max(0.1, safe) });
+      firstPage ??= { width: Math.ceil(viewport.width), height: Math.ceil(viewport.height) };
       assertCanvasBudget(Math.ceil(viewport.width), Math.ceil(viewport.height), pixels);
       pixels += Math.ceil(viewport.width) * Math.ceil(viewport.height);
       const canvas = document.createElement("canvas");
@@ -227,7 +234,13 @@ export async function pdfToImages(file: File, format: "png" | "jpeg", onProgress
   for (const entry of files) zip.file(entry.name, entry.blob);
   const zipped = await zip.generateAsync({ type: "uint8array", compression: "DEFLATE", compressionOptions: { level: 4 } });
   if (zipped.byteLength > MAX_DOCUMENT_ARCHIVE_BYTES) throw new Error("The generated image ZIP exceeds the 50 MB archive safety limit.");
-  const result = makeResult(bytes.byteLength, zipped, `${safeBaseName(file.name)}-pages.zip`, "application/zip", start, { pagesOrSlides: doc.numPages });
+  const result = makeResult(bytes.byteLength, zipped, `${safeBaseName(file.name)}-pages.zip`, "application/zip", start, {
+    pagesOrSlides: doc.numPages,
+    notices: [
+      `Each of the ${doc.numPages} page${doc.numPages === 1 ? "" : "s"} was rendered at the requested ${dpi} DPI${firstPage ? ` (${firstPage.width} × ${firstPage.height} px on page 1)` : ""} and encoded as ${format === "png" ? "lossless PNG" : "JPEG at quality 0.9"}.`,
+      ...(firstPage && Math.max(firstPage.width, firstPage.height) < Math.round(dpi / 72 * 792) ? ["The safe per-page pixel budget capped the resolution below the requested DPI for this page size."] : []),
+    ],
+  });
   zipped.fill(0);
   files.length = 0;
   return result;
@@ -257,7 +270,7 @@ export async function imagesToPdf(files: readonly File[], onProgress?: Progress)
   } finally { input.forEach((item) => item.bytes.fill(0)); }
 }
 
-export async function pdfToPptx(file: File, onProgress?: Progress) {
+export async function pdfToPptx(file: File, onProgress?: Progress, maxEdge = 2000) {
   const start = performance.now();
   const { bytes, task, doc } = await loadPdf(file);
   const rasters: SlideRaster[] = [];
@@ -267,7 +280,7 @@ export async function pdfToPptx(file: File, onProgress?: Progress) {
     for (let pageNo = 1; pageNo <= doc.numPages; pageNo += 1) {
       const page = await doc.getPage(pageNo);
       const base = page.getViewport({ scale: 1 });
-      const viewport = page.getViewport({ scale: targetScale(base.width, base.height, 2000) });
+      const viewport = page.getViewport({ scale: targetScale(base.width, base.height, maxEdge) });
       assertCanvasBudget(Math.ceil(viewport.width), Math.ceil(viewport.height), pixels);
       pixels += Math.ceil(viewport.width) * Math.ceil(viewport.height);
       const canvas = document.createElement("canvas");
@@ -289,7 +302,10 @@ export async function pdfToPptx(file: File, onProgress?: Progress) {
     await verifyImageDeck(output, doc.numPages);
     return makeResult(bytes.byteLength, output, `${safeBaseName(file.name)}-visual-slides.pptx`, "application/vnd.openxmlformats-officedocument.presentationml.presentation", start, {
       pagesOrSlides: doc.numPages,
-      notices: ["Visual conversion only: each PDF page is a full-slide image, not editable PowerPoint text or objects."],
+      notices: [
+        "Visual conversion only: each PDF page is a full-slide image, not editable PowerPoint text or objects.",
+        `Each of the ${doc.numPages} slide${doc.numPages === 1 ? "" : "s"} is a ${Math.ceil(size.width)} × ${Math.ceil(size.height)} pt page rendered with its longest edge at ${maxEdge} px and encoded as JPEG at quality 0.9.`,
+      ],
     });
   } finally {
     await task.destroy().catch(() => undefined);

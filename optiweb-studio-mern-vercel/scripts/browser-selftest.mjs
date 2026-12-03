@@ -376,6 +376,41 @@ try {
   let rows = await queue(tab);
   check("the file is accepted after a check of its contents", rows.length === 1 && rows[0].status === "ready" && rows[0].text.includes("JPEG") && rows[0].text.includes("800 × 600"), JSON.stringify(rows));
   check("selecting and checking the file caused no request at all", caused(p1Mark).length === 0, listed(caused(p1Mark)));
+  await tab.waitForFunction(() => {
+    const image = document.querySelector('[data-testid="live-image-preview"] img[alt^="Live edited preview"]');
+    return image?.tagName === "IMG" && image.complete && image.naturalWidth > 0;
+  }, { timeout: 60_000 });
+  const previewBeforeEdit = await tab.evaluate(async () => {
+    const image = document.querySelector('[data-testid="live-image-preview"] img[alt^="Live edited preview"]');
+    await image.decode();
+    const canvas = document.createElement("canvas");
+    canvas.width = 32; canvas.height = 32;
+    const context = canvas.getContext("2d");
+    context.drawImage(image, 0, 0, 32, 32);
+    const pixels = context.getImageData(0, 0, 32, 32).data;
+    const mean = Array.from(pixels).reduce((sum, value, index) => index % 4 === 3 ? sum : sum + value, 0) / (32 * 32 * 3);
+    return { src: image.getAttribute("src"), width: image.naturalWidth, height: image.naturalHeight, mean, compare: Boolean(document.querySelector('[data-testid="live-image-preview"] input[aria-label="Comparison position"]')), estimate: document.querySelector('[data-testid="live-image-preview"]')?.textContent.includes("rough full-size file estimate") };
+  });
+  check("the real image worker renders a small edited preview without replacing the original", previewBeforeEdit.width <= 1100 && previewBeforeEdit.height <= 1100 && previewBeforeEdit.src.startsWith("blob:"), JSON.stringify(previewBeforeEdit));
+  check("the live view has a before/after slider and labels its full-size byte projection as an estimate", previewBeforeEdit.compare && previewBeforeEdit.estimate);
+  await clickButton(tab, "Resize & edit");
+  await setInput(tab, "#image-brightness", 150);
+  await tab.waitForFunction((previous) => {
+    const image = document.querySelector('[data-testid="live-image-preview"] img[alt^="Live edited preview"]');
+    return image?.tagName === "IMG" && image.complete && image.naturalWidth > 0 && image.getAttribute("src") !== previous;
+  }, { timeout: 60_000 }, previewBeforeEdit.src);
+  const previewAfterBrightness = await tab.evaluate(async () => {
+    const image = document.querySelector('[data-testid="live-image-preview"] img[alt^="Live edited preview"]');
+    await image.decode();
+    const canvas = document.createElement("canvas");
+    canvas.width = 32; canvas.height = 32;
+    const context = canvas.getContext("2d");
+    context.drawImage(image, 0, 0, 32, 32);
+    const pixels = context.getImageData(0, 0, 32, 32).data;
+    return Array.from(pixels).reduce((sum, value, index) => index % 4 === 3 ? sum : sum + value, 0) / (32 * 32 * 3);
+  });
+  check("changing brightness re-encodes a visibly brighter thumbnail immediately in the worker", previewAfterBrightness > previewBeforeEdit.mean, `${previewBeforeEdit.mean.toFixed(1)} → ${previewAfterBrightness.toFixed(1)}`);
+  await setInput(tab, "#image-brightness", 100);
   await optimize(tab);
   let table = await results(tab);
   check("the file was converted to WebP", table.length === 1 && table[0].format === "WebP" && table[0].kind === "smaller", JSON.stringify(table));
@@ -462,6 +497,7 @@ try {
   const refusedPaths = Object.entries(refused).map(([name, bytes]) => input(name, bytes));
   const pngAsJpg = input("really-a-png.jpg", fixture("flat-600x400.png"));
   const bmpPath = input("bitmap.bmp", solidBmp(64, 48));
+  const workersBeforeChecking = (await probe(tab)).workersCreated;
   const checkStarted = Date.now();
   await selectFiles(tab, refusedPaths);
   await waitChecked(tab);
@@ -492,7 +528,8 @@ try {
   check("an empty file is refused", row("empty.png").status === "not accepted" && /empty/.test(row("empty.png").text));
   check("a PNG named .jpg is accepted as what it is, and the mismatch is pointed out", row("really-a-png.jpg").status === "ready" && row("really-a-png.jpg").text.includes("PNG · ") && /but the file is a PNG/.test(row("really-a-png.jpg").text), row("really-a-png.jpg").text);
   check("a BMP is accepted", row("bitmap.bmp").status === "ready" && row("bitmap.bmp").text.includes("BMP"), row("bitmap.bmp").text);
-  check(`all eleven files were checked in ${checkMs} ms, without a worker: nothing was decoded`, checkMs < 5_000 && (await probe(tab)).workersCreated <= limits.concurrency);
+  const previewWorkerCheck = await probe(tab);
+  check(`the eleven headers were checked in ${checkMs} ms; rejected files were not sent to the optimizer, with at most one separate live-preview worker`, checkMs < 5_000 && previewWorkerCheck.workersCreated - workersBeforeChecking <= 1 && (await tab.evaluate(() => document.querySelectorAll('[data-status="queued"], [data-status="processing"]').length)) === 0, `${previewWorkerCheck.workersCreated - workersBeforeChecking} workers created while checking`);
   check("the Optimize button counts only the two accepted files", await tab.evaluate(() => [...document.querySelectorAll("button")].some((button) => button.textContent.trim() === "Optimize 2 files")));
   await choose(tab, "Output format", "WebP");
   await optimize(tab);
@@ -824,9 +861,15 @@ try {
   const secret = `secret-font-${randomBytes(6).toString("hex")}`;
   const css = `@font-face {\n  font-family: "${secret}";\n  src: url("/fonts/a.woff2") format("woff2");\n}\n@font-face {\n  font-family: "Kept";\n  src: url("/fonts/b.woff2");\n  font-display: optional;\n}\n.title { font-family: "${secret}", sans-serif; }\n`;
   await setInput(tab, "#css-editor", css);
-  await clickButton(tab, "Analyze", { exact: true });
   await tab.waitForFunction(() => document.body.innerText.includes("is missing font-display"));
-  check("the analysis finds the rule without font-display", await tab.evaluate((name) => document.body.innerText.includes(`@font-face for “${name}” is missing font-display`), secret));
+  check("the stylesheet is analysed live while editing, without pressing Analyze", await tab.evaluate((name) => document.body.innerText.includes(`@font-face for “${name}” is missing font-display`), secret));
+  check("the corrected stylesheet preview is generated live and validated before actions are offered", await tab.evaluate(() => document.body.innerText.includes("Before and after") && document.body.innerText.includes("font-display: swap;")));
+  await setSelect(tab, "#policy", "optional");
+  await tab.waitForFunction(() => document.querySelector('[aria-label="Optimized CSS"]')?.textContent.includes("font-display: optional;"));
+  check("changing the font-display policy updates the optimized stylesheet preview immediately", await tab.evaluate((name) => document.body.innerText.includes(`font-family: "${name}"`) && document.body.innerText.includes("font-display: optional;"), secret));
+  await setSelect(tab, "#policy", "swap");
+  await tab.waitForFunction(() => document.body.innerText.includes("font-display: swap;"));
+  await clickButton(tab, "Analyze", { exact: true });
   await clickButton(tab, "Apply font-display");
   await tab.waitForFunction(() => document.body.innerText.includes("Before and after"));
   const patched = await download(() => clickButton(tab, "Download CSS"));
@@ -986,7 +1029,53 @@ try {
   await tab.close();
 
   /* ======================================================================= */
-  section("P12i · A browser without canvases in workers processes on the page instead");
+  /* ======================================================================= */
+  section("P12i · Document studio: real page previews, exact page counts and a verified output");
+  const docTab = await openPage("/app/documents");
+  const docPdf = await PDFDocument.create();
+  for (let index = 1; index <= 3; index += 1) docPdf.addPage([400, 560]).drawText(`Fixture page ${index}`);
+  const docPath = input("preview-fixture.pdf", Buffer.from(await docPdf.save()));
+  check("the document studio shows its preview panel before a file is chosen", await docTab.evaluate(() => document.body.innerText.includes("Preview before you process") && document.body.innerText.includes("No document selected")));
+  await selectFiles(docTab, [docPath]);
+  const thumbsDrawn = await settles(() => docTab.evaluate(() => {
+    const images = [...document.querySelectorAll('[data-testid="document-page-thumbs"] img')];
+    return images.length === 3 && images.every((image) => image.tagName === "IMG" && image.complete && image.naturalWidth > 0);
+  }), 60_000);
+  check("all three pages of the PDF are counted and drawn as real thumbnails", thumbsDrawn, await docTab.evaluate(() => document.querySelector('[data-testid="document-page-thumbs"]')?.textContent ?? "no thumbnails"));
+  check("the panel states the exact page count and the real page size", await docTab.evaluate(() => {
+    const text = document.body.innerText;
+    return /3 pages in the file/.test(text) && /400 × 560 pt/.test(text);
+  }));
+
+  const docMark = proxy.mark();
+  await clickButton(docTab, "Process in browser");
+  const verified = await settles(() => docTab.evaluate(() => {
+    const node = document.querySelector('[data-testid="output-verification"]');
+    return Boolean(node && node.textContent.includes("Re-opened the produced PDF") && node.textContent.includes("3 pages"));
+  }), 120_000);
+  check("the produced PDF is re-opened in the tab and its real page count verified", verified, await docTab.evaluate(() => document.querySelector('[data-testid="output-verification"]')?.textContent ?? "no verification"));
+  const docTraffic = proxy.since(docMark);
+  const docStatic = onlyStaticGets(docTraffic);
+  check("compressing a PDF fetched only the app's own code and sent no bytes of the document", docStatic.ok && docTraffic.reduce((sum, entry) => sum + entry.bodyBytes + entry.declaredLength, 0) === 0, docStatic.detail);
+
+  await clickButton(docTab, "PDF to images");
+  await docTab.waitForFunction(() => document.querySelector("#document-image-dpi") !== null);
+  await setSelect(docTab, "#document-image-dpi", 96);
+  await selectFiles(docTab, [docPath]);
+  await settles(() => docTab.evaluate(() => document.body.innerText.includes("3 pages in the file")), 60_000);
+  await clickButton(docTab, "Process in browser");
+  await docTab.waitForFunction(() => document.body.innerText.includes("Result ready"), { timeout: 120_000 });
+  const exported = await download(() => clickButton(docTab, "Download locally"));
+  const exportZip = await JSZip.loadAsync(exported.bytes);
+  const pageNames = Object.keys(exportZip.files).filter((name) => !exportZip.files[name].dir).sort();
+  const firstPageBytes = new Uint8Array(await exportZip.file(pageNames[0]).async("uint8array"));
+  const firstPageHeader = readImageHeader(firstPageBytes);
+  check("PDF to images exports one file per page, in order", pageNames.length === 3 && /-page-001\.png$/.test(pageNames[0]) && /-page-003\.png$/.test(pageNames[2]), pageNames.join(", "));
+  check("96 DPI is exact: a 400 × 560 pt page becomes 534 × 747 px", firstPageHeader?.width === 534 && firstPageHeader?.height === 747, `${firstPageHeader?.width} × ${firstPageHeader?.height}`);
+  check("the export names the DPI and the page pixels it actually produced", await docTab.evaluate(() => /rendered at the requested 96 DPI/.test(document.body.innerText) && /534 × 747 px/.test(document.body.innerText)), await docTab.evaluate(() => document.body.innerText.slice(0, 400)));
+  await docTab.close();
+
+  section("P12j · A browser without canvases in workers processes on the page instead");
   for (const [label, before] of [
     ["without OffscreenCanvas", () => { delete window.OffscreenCanvas; }],
     ["when a worker cannot be started", () => { window.Worker = class { constructor() { throw new Error("workers are disabled"); } }; }],
@@ -1005,7 +1094,7 @@ try {
     await fallback.close();
   }
 
-  section("P12j · A browser whose canvas cannot write WebP uses the encoder served by this site");
+  section("P12k · A browser whose canvas cannot write WebP uses the encoder served by this site");
   {
     // Safari's canvas answers a request for WebP with a PNG. Chromium is made to do the same here, on the
     // page path, so that the WebAssembly WebP encoder is the only way to a WebP file.
