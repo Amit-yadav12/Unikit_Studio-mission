@@ -241,7 +241,8 @@ try {
   const imagePdf = await processDocument("images-to-PDF conversion");
   const imagePdfDoc = await PDFDocument.load(imagePdf.bytes);
   check(imagePdf.name.endsWith(".pdf") && imagePdfDoc.getPageCount() === 2, "two accepted image inputs become a valid two-page PDF");
-  check(Math.round(imagePdfDoc.getPage(0).getWidth()) === 600 && Math.round(imagePdfDoc.getPage(1).getWidth()) === 800, "the visible order is the written order: the 600 px PNG is page 1 and the 800 px photo is page 2");
+  // The photo's EXIF orientation is applied by the embedder, so its page is landscape although its raw header is portrait.
+  check(Math.round(imagePdfDoc.getPage(0).getWidth()) === 600 && Math.round(imagePdfDoc.getPage(0).getHeight()) === 400 && Math.round(imagePdfDoc.getPage(1).getWidth()) === 1456 && Math.round(imagePdfDoc.getPage(1).getHeight()) === 720, `the visible order is the written order: the 600 × 400 PNG is page 1, then the oriented photo as 1456 × 720 (got ${imagePdfDoc.getPages().map((page) => `${Math.round(page.getWidth())}×${Math.round(page.getHeight())}`).join(", ")})`);
   check((await page.locator("body").innerText()).includes("original bytes are embedded without re-compression"), "the result states that image bytes are embedded without re-compression");
 
   await documentOperation("Images to PDF", [
