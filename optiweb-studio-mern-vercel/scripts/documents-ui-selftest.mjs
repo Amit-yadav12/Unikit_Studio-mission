@@ -94,6 +94,14 @@ try {
   const mergedPdf = await PDFDocument.load(await merged.blob.arrayBuffer());
   check("download link resolves to a valid three-page PDF", mergedPdf.getPageCount() === 3 && merged.blob.type === "application/pdf");
 
+  const verified = await waitFor(() => {
+    const node = document.querySelector('[data-testid="output-verification"]');
+    return Boolean(node && node.textContent.includes("Re-opened the produced PDF"));
+  }, 5_000);
+  const verifyText = document.querySelector('[data-testid="output-verification"]')?.textContent ?? "no verification shown";
+  check("the produced PDF is re-opened and its real page count verified in the result panel", verified && /3 pages/.test(verifyText), verifyText);
+  check("the page preview panel is always present and labelled as local", text().includes("Preview before you process") && text().includes("counted and drawn from the real file"), text().slice(0, 300));
+
   await selectOperation("Manage PDF pages");
   check("the page-management operation is active", [...document.querySelectorAll('button[aria-pressed="true"]')].some((button) => button.textContent.includes("Manage PDF pages")), text().slice(0, 400));
   await choosePdfFiles([first]);

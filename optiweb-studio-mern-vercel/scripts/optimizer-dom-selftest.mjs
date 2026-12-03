@@ -181,6 +181,7 @@ async function optimize(count) {
 /* ============================================================== selection */
 section("selecting files: each one is checked from its contents, before anything is decoded");
 check("the screen renders with an empty queue and nothing to optimize", await waitFor(() => optimizeLabel() === "Optimize") && document.querySelector('[data-testid="queue"]') === null && dom.findButton("Optimize").disabled === true);
+check("the left-hand workbench is filled before any image is chosen, and explains what will appear there", Boolean(document.querySelector('[data-testid="workbench-empty"]')) && text().includes("Your live workbench") === false && text().includes("Nothing selected yet") && text().includes("Stays in this tab") && document.querySelector('[data-testid="live-image-preview"]') === null, text(document.querySelector("#workbench-panel")?.parentElement)?.slice(0, 400));
 await tap("Passport photos");
 await waitFor(() => document.querySelector("#passport-source") !== null);
 check("Passport & ID photo maker is an in-tool workspace with region, document, DPI and print-sheet controls", Boolean(document.querySelector("#passport-country") && document.querySelector("#passport-type") && document.querySelector("#passport-dpi") && document.querySelector("#passport-paper")) && text().includes("not official compliance"));
@@ -192,7 +193,9 @@ await settled();
   const rows = queueRows();
   check("six files are listed", rows.length === 6, rows.map((row) => `${row.name}=${row.status}`).join(" "));
   check("the three images are ready, with format, size and dimensions read from their headers", ["photo-800x600.jpg", "flat-600x400.png", "alpha-320x200.png"].every((name) => rowOf(name)?.status === "ready") && /JPEG · 160\.7 KB · 800 × 600/.test(rowOf("photo-800x600.jpg").text) && /PNG · 670 B · 600 × 400/.test(rowOf("flat-600x400.png").text), rows.map((row) => row.text).join(" | "));
-  check("a local live-preview panel follows the first accepted image in the queue", document.querySelector('[data-testid="live-image-preview"]')?.textContent.includes("Live edit preview") && document.querySelector('[data-testid="live-image-preview"]')?.textContent.includes("photo-800x600.jpg"), text(document.querySelector("#configure-panel")?.parentElement));
+  check("the workbench leaves its empty state and previews the first accepted image, in the live-preview column", document.querySelector('[data-testid="workbench-empty"]') === null && document.querySelector('[data-testid="live-image-preview"]')?.textContent.includes("Live edit preview") && document.querySelector('[data-testid="live-image-preview"]')?.textContent.includes("photo-800x600.jpg"), text(document.querySelector("#workbench-panel")?.parentElement)?.slice(0, 400));
+  check("the preview column is a sibling of the configure panel, not a footnote inside it", document.querySelector(".optimizer-workbench") !== null && document.querySelector("#configure-panel")?.closest(".optimizer-configure")?.querySelector('[data-testid="live-image-preview"]') === null);
+  check("with several accepted images the workbench offers one thumbnail per file", document.querySelectorAll(".optimizer-workbench button[aria-pressed]").length === 3, `${document.querySelectorAll(".optimizer-workbench button[aria-pressed]").length} thumbnails`);
   check("a text file named .jpg is not accepted: the name is not trusted", rowOf("notes.jpg")?.status === "not accepted" && /not an image format/.test(rowOf("notes.jpg").text));
   check("an animated GIF is not accepted, and the row says why and what to do", rowOf("spinner.gif")?.status === "not accepted" && /animated \(3 frames\)/.test(rowOf("spinner.gif").text) && /video/.test(rowOf("spinner.gif").text));
   check("a PNG that declares 30,000 × 30,000 px is not accepted, from its header alone", rowOf("bomb.png")?.status === "not accepted" && /30,000 × 30,000 px \(900 MP\)/.test(rowOf("bomb.png").text));
@@ -244,6 +247,8 @@ section("results: every number is the size of a real file");
   const output = 90_174 + 1_438 + 5_512;
   check("the totals are the sums of those sizes", metric("Input").includes(formatBytes(input)) && metric("Output").includes(formatBytes(output)) && metric("Saved").includes(formatBytes(input - output)), `${metric("Input")} | ${metric("Output")} | ${metric("Saved")}`);
   check("the summary message names the tab as the place of processing", /3 files processed in this tab/.test(text()));
+  const readings = document.querySelector('[data-testid="batch-readings"]')?.textContent ?? "";
+  check("the side rail repeats the same measured figures, not a projection", readings.includes(formatBytes(photo.size + flat.size + alpha.size)) && readings.includes(formatBytes(90_174 + 1_438 + 5_512)) && /measured/.test(document.querySelector(".optimizer-readings")?.textContent ?? ""), readings);
 }
 
 section("a result that is larger than its original");

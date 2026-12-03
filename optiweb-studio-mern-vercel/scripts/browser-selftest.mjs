@@ -1029,7 +1029,53 @@ try {
   await tab.close();
 
   /* ======================================================================= */
-  section("P12i · A browser without canvases in workers processes on the page instead");
+  /* ======================================================================= */
+  section("P12i · Document studio: real page previews, exact page counts and a verified output");
+  const docTab = await openPage("/app/documents");
+  const docPdf = await PDFDocument.create();
+  for (let index = 1; index <= 3; index += 1) docPdf.addPage([400, 560]).drawText(`Fixture page ${index}`);
+  const docPath = input("preview-fixture.pdf", Buffer.from(await docPdf.save()));
+  check("the document studio shows its preview panel before a file is chosen", await docTab.evaluate(() => document.body.innerText.includes("Preview before you process") && document.body.innerText.includes("No document selected")));
+  await selectFiles(docTab, [docPath]);
+  const thumbsDrawn = await settles(() => docTab.evaluate(() => {
+    const images = [...document.querySelectorAll('[data-testid="document-page-thumbs"] img')];
+    return images.length === 3 && images.every((image) => image.tagName === "IMG" && image.complete && image.naturalWidth > 0);
+  }), 60_000);
+  check("all three pages of the PDF are counted and drawn as real thumbnails", thumbsDrawn, await docTab.evaluate(() => document.querySelector('[data-testid="document-page-thumbs"]')?.textContent ?? "no thumbnails"));
+  check("the panel states the exact page count and the real page size", await docTab.evaluate(() => {
+    const text = document.body.innerText;
+    return /3 pages in the file/.test(text) && /400 × 560 pt/.test(text);
+  }));
+
+  const docMark = proxy.mark();
+  await clickButton(docTab, "Process in browser");
+  const verified = await settles(() => docTab.evaluate(() => {
+    const node = document.querySelector('[data-testid="output-verification"]');
+    return Boolean(node && node.textContent.includes("Re-opened the produced PDF") && node.textContent.includes("3 pages"));
+  }), 120_000);
+  check("the produced PDF is re-opened in the tab and its real page count verified", verified, await docTab.evaluate(() => document.querySelector('[data-testid="output-verification"]')?.textContent ?? "no verification"));
+  const docTraffic = proxy.since(docMark);
+  const docStatic = onlyStaticGets(docTraffic);
+  check("compressing a PDF fetched only the app's own code and sent no bytes of the document", docStatic.ok && docTraffic.reduce((sum, entry) => sum + entry.bodyBytes + entry.declaredLength, 0) === 0, docStatic.detail);
+
+  await clickButton(docTab, "PDF to images");
+  await docTab.waitForFunction(() => document.querySelector("#document-image-dpi") !== null);
+  await setSelect(docTab, "#document-image-dpi", 96);
+  await selectFiles(docTab, [docPath]);
+  await settles(() => docTab.evaluate(() => document.body.innerText.includes("3 pages in the file")), 60_000);
+  await clickButton(docTab, "Process in browser");
+  await docTab.waitForFunction(() => document.body.innerText.includes("Result ready"), { timeout: 120_000 });
+  const exported = await download(() => clickButton(docTab, "Download locally"));
+  const exportZip = await JSZip.loadAsync(exported.bytes);
+  const pageNames = Object.keys(exportZip.files).filter((name) => !exportZip.files[name].dir).sort();
+  const firstPageBytes = new Uint8Array(await exportZip.file(pageNames[0]).async("uint8array"));
+  const firstPageHeader = readImageHeader(firstPageBytes);
+  check("PDF to images exports one file per page, in order", pageNames.length === 3 && /-page-001\.png$/.test(pageNames[0]) && /-page-003\.png$/.test(pageNames[2]), pageNames.join(", "));
+  check("96 DPI is exact: a 400 × 560 pt page becomes 534 × 747 px", firstPageHeader?.width === 534 && firstPageHeader?.height === 747, `${firstPageHeader?.width} × ${firstPageHeader?.height}`);
+  check("the export names the DPI and the page pixels it actually produced", await docTab.evaluate(() => /rendered at the requested 96 DPI/.test(document.body.innerText) && /534 × 747 px/.test(document.body.innerText)), await docTab.evaluate(() => document.body.innerText.slice(0, 400)));
+  await docTab.close();
+
+  section("P12j · A browser without canvases in workers processes on the page instead");
   for (const [label, before] of [
     ["without OffscreenCanvas", () => { delete window.OffscreenCanvas; }],
     ["when a worker cannot be started", () => { window.Worker = class { constructor() { throw new Error("workers are disabled"); } }; }],
@@ -1048,7 +1094,7 @@ try {
     await fallback.close();
   }
 
-  section("P12j · A browser whose canvas cannot write WebP uses the encoder served by this site");
+  section("P12k · A browser whose canvas cannot write WebP uses the encoder served by this site");
   {
     // Safari's canvas answers a request for WebP with a PNG. Chromium is made to do the same here, on the
     // page path, so that the WebAssembly WebP encoder is the only way to a WebP file.

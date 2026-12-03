@@ -9,7 +9,7 @@ import { Field, Input, SegmentedControl } from "@/components/ui/Form";
 import { Panel, PanelHeader } from "@/components/ui/Layout";
 import { takeStagedFiles } from "@/features/assets/transfer";
 import { ImageReview } from "@/features/images/ImageReview";
-import { LiveImagePreview } from "@/features/images/LiveImagePreview";
+import { ImageWorkbench } from "@/features/images/ImageWorkbench";
 import { PassportPhotoMaker } from "@/features/images/PassportPhotoMaker";
 import { createImageEngine, type EngineJob, type ImageEngine } from "@/features/images/engine/engine";
 import { DEFAULT_IMAGE_EDIT, imageEditGeometry, type CropAspect, type ImageEditSettings, type UpscaleTarget } from "@/features/images/engine/edit";
@@ -102,6 +102,7 @@ export function ImageOptimizer({ engine: suppliedEngine, limits: suppliedLimits,
   const editIndexRef = useRef(0);
   const [editHistoryIndex, setEditHistoryIndex] = useState(0);
   const [showAdvanced, setShowAdvanced] = useState<boolean>(Boolean(preferences.defaultMaxWidth));
+  const [previewId, setPreviewId] = useState<string | null>(null);
   const [showPassportMaker, setShowPassportMaker] = useState(false);
   const [busy, setBusy] = useState(false);
   const [sampleLoading,setSampleLoading]=useState(false);
@@ -236,6 +237,19 @@ export function ImageOptimizer({ engine: suppliedEngine, limits: suppliedLimits,
   const summary = useMemo(() => summarize(items), [items]);
   const usesAvif = strategy !== "single" || format === "avif";
   const usesQuality = strategy !== "single" || (format !== "png" && !(format === "original" && pending.every((item) => item.source?.format === "png") && pending.length > 0));
+
+  const loadSample = useCallback(async () => {
+    if (sampleLoading) return;
+    setSampleLoading(true);
+    try {
+      const photo = await loadBuiltInSample();
+      if (mountedRef.current) addFiles([photo]);
+    } catch {
+      if (mountedRef.current) setNotice({ title: "Sample unavailable", message: "Choose an image from your device or try again." });
+    } finally {
+      if (mountedRef.current) setSampleLoading(false);
+    }
+  }, [addFiles, sampleLoading]);
 
   /* ---------------------------------- run ---------------------------------- */
 
@@ -374,19 +388,14 @@ export function ImageOptimizer({ engine: suppliedEngine, limits: suppliedLimits,
     ? `${items.filter((item) => item.status === "done").length} done, ${inWork.length} to go${current ? ` · ${current.stage ?? "working"}: ${current.file.name}` : ""}`
     : null;
   const stale = items.filter((item) => item.status === "done" && item.outcome?.settingsKey !== key).length;
-  const previewItem = items.find((item) => item.source && item.status !== "rejected" && item.status !== "cancelled") ?? null;
 
   return (
     <div className="optimizer-workflow flex flex-col gap-5">
       {/* ---------------------------------------------------------- select */}
-      <Panel labelledBy="select-panel">
+      <Panel labelledBy="select-panel" className="optimizer-select">
         <PanelHeader
           id="select-panel"
           title="1 · Select images"
-          actions={<Button variant="ghost" size="sm" disabled={busy||sampleLoading} loading={sampleLoading} onClick={async()=>{
-            setSampleLoading(true);try{const photo=await loadBuiltInSample();if(mountedRef.current)addFiles([photo]);}
-            catch{if(mountedRef.current)setNotice({title:'Sample unavailable',message:'Choose an image from your device or try again.'});}finally{if(mountedRef.current)setSampleLoading(false)}
-          }}>Use sample</Button>}
           description="The files are opened by this browser tab. They are not uploaded: there is no server that could receive them."
         />
         <FileDropzone
@@ -448,8 +457,24 @@ export function ImageOptimizer({ engine: suppliedEngine, limits: suppliedLimits,
         ) : null}
       </Panel>
 
+      {/* ------------------------------------------------------- workbench */}
+      <ImageWorkbench
+        items={items}
+        previewId={previewId}
+        onPreview={setPreviewId}
+        onUseSample={() => void loadSample()}
+        sampleLoading={sampleLoading}
+        edit={settings.edit ?? DEFAULT_IMAGE_EDIT}
+        format={settings.format}
+        strategy={settings.strategy}
+        quality={settings.quality}
+        maxWidth={settings.maxWidth}
+        maxHeight={settings.maxHeight}
+      />
+
       {/* ------------------------------------------------------- configure */}
-      <Panel labelledBy="configure-panel" className="@container">
+      <div className={`optimizer-side flex min-w-0 flex-col gap-4 ${showAdvanced ? "" : "optimizer-side-compact"}`}>
+      <Panel labelledBy="configure-panel" className="optimizer-configure @container">
         <PanelHeader
           id="configure-panel"
           title="2 · Configure output"
@@ -467,7 +492,6 @@ export function ImageOptimizer({ engine: suppliedEngine, limits: suppliedLimits,
             </div>
           }
         />
-        {previewItem?.source ? <div className="mb-5"><LiveImagePreview file={previewItem.file} source={previewItem.source} edit={settings.edit ?? DEFAULT_IMAGE_EDIT} format={settings.format} strategy={settings.strategy} quality={settings.quality} maxWidth={settings.maxWidth} maxHeight={settings.maxHeight} /></div> : null}
         <div className="grid gap-5 lg:grid-cols-2">
           <Field label="Strategy" hint={STRATEGY_HINT[strategy]}>
             <SegmentedControl
@@ -609,6 +633,9 @@ export function ImageOptimizer({ engine: suppliedEngine, limits: suppliedLimits,
         ) : null}
       </Panel>
 
+      <BatchReadings items={items} summary={summary} busy={busy} checking={checking} />
+      </div>
+
       {showPassportMaker ? <div id="passport-photo-maker"><PassportPhotoMaker items={items} /></div> : null}
 
       {/* ---------------------------------------------------------- review */}
@@ -648,5 +675,40 @@ function EditRange({ id, label, value, min, max, step, hint, display, onChange }
     <Field label={label} htmlFor={id} hint={hint} trailing={<span className="font-mono text-2xs text-muted tnum">{display ?? `${value}%`}</span>}>
       <input id={id} type="range" min={min} max={max} step={step} value={value} onChange={(event) => onChange(Number(event.target.value))} className="mt-2 h-1.5 w-full accent-accent" aria-valuetext={display ?? `${value}%`} />
     </Field>
+  );
+}
+
+/** Real measurements of the queue so far. Nothing here is projected or invented. */
+function BatchReadings({ items, summary, busy, checking }: { items: OptimizerItem[]; summary: ReturnType<typeof summarize>; busy: boolean; checking: number }) {
+  const queueBytes = items.reduce((sum, item) => sum + item.file.size, 0);
+  const waiting = items.length - summary.done - summary.failed - summary.cancelled - summary.rejected;
+  const measured = summary.done > 0;
+  const rows: Array<[string, string]> = [
+    ["Files in this queue", `${items.length}${checking > 0 ? ` · ${checking} checking` : ""}`],
+    ["Queue bytes", formatBytes(queueBytes)],
+    ["Measured input", measured ? formatBytes(summary.inputBytes) : "—"],
+    ["Measured output", measured ? formatBytes(summary.outputBytes) : "—"],
+    ["Measured change", measured ? (summary.savedBytes === 0 ? "no change" : `${Math.abs(summary.savingsPercent)}% ${summary.savedBytes > 0 ? "smaller" : "larger"}`) : "—"],
+    ["Originals kept", measured ? `${summary.keptOriginal}` : "—"],
+    ["Not processed yet", String(Math.max(0, waiting + (busy ? 0 : 0)))],
+  ];
+  return (
+    <Panel as="aside" className="optimizer-readings">
+      <div className="mb-3 flex items-center justify-between gap-2">
+        <h2 className="text-sm font-semibold text-ink">This batch</h2>
+        <span className={`font-mono text-2xs tracking-[0.08em] uppercase ${measured ? "text-ok" : "text-muted"}`}>{measured ? "measured" : "waiting"}</span>
+      </div>
+      <dl className="divide-y divide-line text-xs" data-testid="batch-readings">
+        {rows.map(([label, value]) => (
+          <div key={label} className="flex items-baseline justify-between gap-3 py-1.5">
+            <dt className="text-muted">{label}</dt>
+            <dd className="font-mono text-ink tnum">{value}</dd>
+          </div>
+        ))}
+      </dl>
+      <p className="mt-3 text-2xs leading-relaxed text-muted">
+        {measured ? "Output sizes are the encoded files' real byte counts, including the originals you chose to keep." : "Nothing has been encoded yet. Use the live preview above to judge a setting before you commit to it."}
+      </p>
+    </Panel>
   );
 }

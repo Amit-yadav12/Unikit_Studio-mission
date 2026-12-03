@@ -337,7 +337,7 @@
 
 :root[data-theme=light] .brand-symbol-ink{content:url('/brand/unikit-symbol-light.svg');filter:none!important}
 
-@media(min-width:1200px){.optimizer-workflow{display:grid;grid-template-columns:minmax(0,1.02fr) minmax(0,.98fr);align-items:start}.optimizer-workflow>:nth-child(n+3){grid-column:1/-1}.optimizer-workflow>section:nth-child(2)>.grid{grid-template-columns:1fr}.optimizer-workflow>section:first-child [role=button]{padding-block:60px}}
+@media(min-width:1200px){.optimizer-workflow{display:grid;grid-template-columns:minmax(0,1.04fr) minmax(0,.96fr);align-items:start;column-gap:20px}.optimizer-workflow>.optimizer-select{grid-column:1;grid-row:1}.optimizer-workflow>.optimizer-workbench{grid-column:1;grid-row:2}.optimizer-workflow>.optimizer-side{grid-column:2;grid-row:1/span 2;min-width:0}.optimizer-workflow .optimizer-configure>.grid{grid-template-columns:1fr}.optimizer-workflow>.optimizer-select [role=button]{padding-block:30px}.optimizer-workflow>:not(.optimizer-select):not(.optimizer-workbench):not(.optimizer-side){grid-column:1/-1}.optimizer-workflow>.optimizer-side-compact{position:sticky;top:88px}}
 
 @theme {
   --color-butter: #fff8aa;

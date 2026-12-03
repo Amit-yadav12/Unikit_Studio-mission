@@ -1,4 +1,4 @@
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Archive, ArrowDownToLine, ArrowLeftRight, Check, FileImage, FileOutput, FileStack, FileText, Images, LoaderCircle, LockKeyhole, ShieldCheck, Sparkles, X } from "lucide-react";
 import { Panel, PanelHeader } from "@/components/ui/Layout";
 import { StatusBadge } from "@/components/ui/Feedback";
@@ -6,6 +6,8 @@ import { formatBytes, formatSavingsPercent } from "@/lib/format";
 import { MAX_DOCUMENT_BYTES, MAX_IMAGE_INPUTS, MAX_PDF_MERGE_FILES, MAX_PDF_MERGE_INPUT_BYTES } from "./documentLimits";
 import type { DocumentCompressionMode, DocumentOperation, DocumentResult, PowerPointPdfMode } from "./documentLimits";
 import { assertDocumentSize } from "./documentValidation";
+import { DocumentPreview } from "./DocumentPreview";
+import { verifyDocumentOutput, type OutputVerification } from "./documentVerify";
 
 type Operation = { id: DocumentOperation; title: string; detail: string; accepts: string; icon: typeof FileText; multi?: boolean };
 
@@ -51,10 +53,13 @@ export function DocumentsStudio() {
   const [pptxMode, setPptxMode] = useState<DocumentCompressionMode>("balanced");
   const [pptxPdfMode, setPptxPdfMode] = useState<PowerPointPdfMode>("balanced");
   const [imageFormat, setImageFormat] = useState<"png" | "jpeg">("png");
+  const [imageDpi, setImageDpi] = useState<96 | 150 | 200 | 300>(200);
+  const [pdfSlideEdge, setPdfSlideEdge] = useState<2000 | 2800>(2000);
   const [progress, setProgress] = useState("");
   const [working, setWorking] = useState(false);
   const [error, setError] = useState("");
   const [result, setResult] = useState<DocumentResult | null>(null);
+  const [verification, setVerification] = useState<OutputVerification | null>(null);
   const inputRef = useRef<HTMLInputElement>(null);
   const current = OPERATIONS.find((item) => item.id === operation)!;
   const chosenFiles = operation === "images-to-pdf" ? images : operation === "merge-pdf" ? pdfFiles : file ? [file] : [];
@@ -124,9 +129,9 @@ export function DocumentsStudio() {
       } else {
         const processors = await import("./pdfProcessors");
         if (operation === "compress-pdf") outcome = await processors.compressPdf(file!, pdfMode, onProgress);
-        else if (operation === "pdf-to-images") outcome = await processors.pdfToImages(file!, imageFormat, onProgress);
+        else if (operation === "pdf-to-images") outcome = await processors.pdfToImages(file!, imageFormat, onProgress, imageDpi);
         else if (operation === "images-to-pdf") outcome = await processors.imagesToPdf(images, onProgress);
-        else outcome = await processors.pdfToPptx(file!, onProgress);
+        else outcome = await processors.pdfToPptx(file!, onProgress, pdfSlideEdge);
       }
       setResult(outcome);
       setProgress("");
@@ -135,6 +140,14 @@ export function DocumentsStudio() {
       setProgress("");
     } finally { setWorking(false); }
   }
+
+  useEffect(() => {
+    if (!result) { setVerification(null); return; }
+    let cancelled = false;
+    setVerification(null);
+    void verifyDocumentOutput(result).then((outcome) => { if (!cancelled) setVerification(outcome); });
+    return () => { cancelled = true; };
+  }, [result]);
 
   function download() {
     if (!result) return;
@@ -170,6 +183,7 @@ export function DocumentsStudio() {
       </Panel>
 
       <div className="grid gap-5 lg:grid-cols-[minmax(0,1.35fr)_minmax(270px,0.65fr)]">
+        <div className="flex min-w-0 flex-col gap-4">
         <Panel>
           <PanelHeader title={current.title} description={operation === "merge-pdf" ? `Choose 2–${MAX_PDF_MERGE_FILES} PDFs, up to 15 MB each and 50 MB total.` : operation === "images-to-pdf" ? "Choose up to 20 supported images, 15 MB total." : "One PDF or .pptx at a time, up to 15 MB."} />
           <label htmlFor="documents-file" className={`flex min-h-36 cursor-pointer flex-col items-center justify-center border border-dashed px-5 py-6 text-center transition-colors ${chosenFiles.length ? "border-accent-border bg-accent-soft/30" : "border-line-strong bg-surface-sunken/30 hover:border-accent-border hover:bg-accent-soft/20"}`}>
@@ -182,21 +196,25 @@ export function DocumentsStudio() {
 
           {operation === "manage-pdf-pages" && <fieldset className="mt-4 border border-line p-3"><legend className="px-1 text-xs font-medium text-ink">Page operation</legend><div className="grid gap-3 sm:grid-cols-2"><label className="flex flex-col gap-1 text-xs font-medium text-ink" htmlFor="pdf-page-action">Action<select id="pdf-page-action" value={pageAction} onChange={(event) => setPageAction(event.target.value as typeof pageAction)} className="h-9 border border-line-strong bg-surface px-2 text-sm font-normal"><option value="reorder-extract">Reorder / extract selected pages</option><option value="rotate">Rotate selected pages clockwise</option><option value="delete">Delete selected pages</option><option value="split">Split into multiple PDFs</option></select></label>{pageAction === "rotate" && <label className="flex flex-col gap-1 text-xs font-medium text-ink" htmlFor="pdf-page-rotation">Rotation<select id="pdf-page-rotation" value={rotationDegrees} onChange={(event) => setRotationDegrees(Number(event.target.value) as 90 | 180 | 270)} className="h-9 border border-line-strong bg-surface px-2 text-sm font-normal"><option value={90}>90°</option><option value={180}>180°</option><option value={270}>270°</option></select></label>}<label className="flex flex-col gap-1 text-xs font-medium text-ink sm:col-span-2" htmlFor="pdf-page-selection">Pages (1-based)<input id="pdf-page-selection" value={pageSelection} onChange={(event) => setPageSelection(event.target.value)} placeholder={pageAction === "split" ? "1-3;4-6" : "1,3-5"} className="h-9 border border-line-strong bg-surface px-2 font-mono text-sm font-normal"/><span className="font-normal text-muted">{pageAction === "reorder-extract" ? "Output follows this exact order; omit pages to extract a subset." : pageAction === "delete" ? "These pages are removed. At least one page must remain." : pageAction === "rotate" ? "Selected pages rotate clockwise; other pages remain unchanged." : "Separate output ranges with semicolons. Ranges must cover every page exactly once; each part downloads together in a verified ZIP."}</span></label></div></fieldset>}
           {operation === "compress-pdf" && <fieldset className="mt-4"><legend className="mb-2 text-xs font-medium text-ink">Compression approach</legend><div className="grid gap-2 sm:grid-cols-3">
-            <label className={`flex cursor-pointer gap-2 border p-3 ${pdfMode === "lossless" ? "border-accent-border bg-accent-soft/30" : "border-line bg-surface"}`}><input type="radio" name="pdf-compression" checked={pdfMode === "lossless"} onChange={() => setPdfMode("lossless")} /><span><span className="block text-xs font-semibold text-ink">Maximum quality · lossless</span><span className="mt-1 block text-2xs leading-relaxed text-muted">Keeps page content; may not reduce a compact file.</span></span></label>
-            <label className={`flex cursor-pointer gap-2 border p-3 ${pdfMode === "balanced" ? "border-accent-border bg-accent-soft/30" : "border-line bg-surface"}`}><input type="radio" name="pdf-compression" checked={pdfMode === "balanced"} onChange={() => setPdfMode("balanced")} /><span><span className="block text-xs font-semibold text-ink">Balanced · recommended</span><span className="mt-1 block text-2xs leading-relaxed text-muted">Tries high quality first, then steps down only if needed. Rasterizes pages; text/forms are not preserved.</span></span></label>
-            <label className={`flex cursor-pointer gap-2 border p-3 ${pdfMode === "small" ? "border-accent-border bg-accent-soft/30" : "border-line bg-surface"}`}><input type="radio" name="pdf-compression" checked={pdfMode === "small"} onChange={() => setPdfMode("small")} /><span><span className="block text-xs font-semibold text-ink">Smaller file</span><span className="mt-1 block text-2xs leading-relaxed text-muted">More downsampling and stronger JPEG compression for size-first output.</span></span></label>
+            <label className={`flex cursor-pointer gap-2 border p-3 ${pdfMode === "lossless" ? "border-accent-border bg-accent-soft/30" : "border-line bg-surface"}`}><input type="radio" name="pdf-compression" checked={pdfMode === "lossless"} onChange={() => setPdfMode("lossless")} /><span><span className="block text-xs font-semibold text-ink">Maximum quality · lossless</span><span className="mt-1 block text-2xs leading-relaxed text-muted">Keeps page content; may not reduce a compact file.</span><span className="mt-1 block font-mono text-2xs text-muted">structure rebuild · no raster</span></span></label>
+            <label className={`flex cursor-pointer gap-2 border p-3 ${pdfMode === "balanced" ? "border-accent-border bg-accent-soft/30" : "border-line bg-surface"}`}><input type="radio" name="pdf-compression" checked={pdfMode === "balanced"} onChange={() => setPdfMode("balanced")} /><span><span className="block text-xs font-semibold text-ink">Balanced · recommended</span><span className="mt-1 block text-2xs leading-relaxed text-muted">Tries high quality first, then steps down only if needed. Rasterizes pages; text/forms are not preserved.</span><span className="mt-1 block font-mono text-2xs text-muted">2,200 px · JPEG 78% → 1,800 px · 68% → 1,400 px · 56%</span></span></label>
+            <label className={`flex cursor-pointer gap-2 border p-3 ${pdfMode === "small" ? "border-accent-border bg-accent-soft/30" : "border-line bg-surface"}`}><input type="radio" name="pdf-compression" checked={pdfMode === "small"} onChange={() => setPdfMode("small")} /><span><span className="block text-xs font-semibold text-ink">Smaller file</span><span className="mt-1 block text-2xs leading-relaxed text-muted">More downsampling and stronger JPEG compression for size-first output.</span><span className="mt-1 block font-mono text-2xs text-muted">1,600 px · JPEG 62% → 1,300 px · 50% → 1,000 px · 38%</span></span></label>
           </div></fieldset>}
           {operation === "compress-pptx" && <fieldset className="mt-4"><legend className="mb-2 text-xs font-medium text-ink">PowerPoint optimization</legend><div className="grid gap-2 sm:grid-cols-3">
-            <label className={`flex cursor-pointer gap-2 border p-3 ${pptxMode === "lossless" ? "border-accent-border bg-accent-soft/30" : "border-line bg-surface"}`}><input type="radio" name="pptx-compression" checked={pptxMode === "lossless"} onChange={() => setPptxMode("lossless")} /><span><span className="block text-xs font-semibold text-ink">Maximum quality · lossless</span><span className="mt-1 block text-2xs leading-relaxed text-muted">Only recompresses the package; embedded image bytes are unchanged.</span></span></label>
-            <label className={`flex cursor-pointer gap-2 border p-3 ${pptxMode === "balanced" ? "border-accent-border bg-accent-soft/30" : "border-line bg-surface"}`}><input type="radio" name="pptx-compression" checked={pptxMode === "balanced"} onChange={() => setPptxMode("balanced")} /><span><span className="block text-xs font-semibold text-ink">Balanced · recommended</span><span className="mt-1 block text-2xs leading-relaxed text-muted">Preserves the best image setting that makes the deck smaller.</span></span></label>
-            <label className={`flex cursor-pointer gap-2 border p-3 ${pptxMode === "small" ? "border-accent-border bg-accent-soft/30" : "border-line bg-surface"}`}><input type="radio" name="pptx-compression" checked={pptxMode === "small"} onChange={() => setPptxMode("small")} /><span><span className="block text-xs font-semibold text-ink">Smaller file</span><span className="mt-1 block text-2xs leading-relaxed text-muted">More downsampling; stronger JPEG compression for embedded JPEGs.</span></span></label>
+            <label className={`flex cursor-pointer gap-2 border p-3 ${pptxMode === "lossless" ? "border-accent-border bg-accent-soft/30" : "border-line bg-surface"}`}><input type="radio" name="pptx-compression" checked={pptxMode === "lossless"} onChange={() => setPptxMode("lossless")} /><span><span className="block text-xs font-semibold text-ink">Maximum quality · lossless</span><span className="mt-1 block text-2xs leading-relaxed text-muted">Only recompresses the package; embedded image bytes are unchanged.</span><span className="mt-1 block font-mono text-2xs text-muted">images untouched · ZIP rebuilt</span></span></label>
+            <label className={`flex cursor-pointer gap-2 border p-3 ${pptxMode === "balanced" ? "border-accent-border bg-accent-soft/30" : "border-line bg-surface"}`}><input type="radio" name="pptx-compression" checked={pptxMode === "balanced"} onChange={() => setPptxMode("balanced")} /><span><span className="block text-xs font-semibold text-ink">Balanced · recommended</span><span className="mt-1 block text-2xs leading-relaxed text-muted">Preserves the best image setting that makes the deck smaller.</span><span className="mt-1 block font-mono text-2xs text-muted">2,800 px · JPEG 82% → 2,400 px · 68% → 1,800 px · 56%</span></span></label>
+            <label className={`flex cursor-pointer gap-2 border p-3 ${pptxMode === "small" ? "border-accent-border bg-accent-soft/30" : "border-line bg-surface"}`}><input type="radio" name="pptx-compression" checked={pptxMode === "small"} onChange={() => setPptxMode("small")} /><span><span className="block text-xs font-semibold text-ink">Smaller file</span><span className="mt-1 block text-2xs leading-relaxed text-muted">More downsampling; stronger JPEG compression for embedded JPEGs.</span><span className="mt-1 block font-mono text-2xs text-muted">1,900 px · JPEG 62% → 1,500 px · 48% → 1,200 px · 36%</span></span></label>
           </div></fieldset>}
           {operation === "pptx-to-pdf" && <fieldset className="mt-4"><legend className="mb-2 text-xs font-medium text-ink">PDF rendering quality</legend><div className="grid gap-2 sm:grid-cols-3">
             <label className={`flex cursor-pointer gap-2 border p-3 ${pptxPdfMode === "maximum" ? "border-accent-border bg-accent-soft/30" : "border-line bg-surface"}`}><input type="radio" name="pptx-pdf-quality" checked={pptxPdfMode === "maximum"} onChange={() => setPptxPdfMode("maximum")} /><span><span className="block text-xs font-semibold text-ink">Maximum · up to 300 DPI</span><span className="mt-1 block text-2xs leading-relaxed text-muted">Highest practical resolution; output may be larger.</span></span></label>
             <label className={`flex cursor-pointer gap-2 border p-3 ${pptxPdfMode === "balanced" ? "border-accent-border bg-accent-soft/30" : "border-line bg-surface"}`}><input type="radio" name="pptx-pdf-quality" checked={pptxPdfMode === "balanced"} onChange={() => setPptxPdfMode("balanced")} /><span><span className="block text-xs font-semibold text-ink">Balanced · recommended</span><span className="mt-1 block text-2xs leading-relaxed text-muted">High-detail slide images with a smaller PDF.</span></span></label>
             <label className={`flex cursor-pointer gap-2 border p-3 ${pptxPdfMode === "small" ? "border-accent-border bg-accent-soft/30" : "border-line bg-surface"}`}><input type="radio" name="pptx-pdf-quality" checked={pptxPdfMode === "small"} onChange={() => setPptxPdfMode("small")} /><span><span className="block text-xs font-semibold text-ink">Smaller PDF</span><span className="mt-1 block text-2xs leading-relaxed text-muted">Lower raster resolution and JPEG quality.</span></span></label>
           </div><p className="mt-2 text-2xs text-muted">The slide artwork is rasterized, so text is not selectable/searchable. Fonts, charts, SmartArt, embedded objects and other unsupported features may need review.</p></fieldset>}
-          {operation === "pdf-to-images" && <div className="mt-4"><label htmlFor="document-image-format" className="mb-1.5 block text-xs font-medium text-ink">Export image format</label><select id="document-image-format" value={imageFormat} onChange={(event) => setImageFormat(event.target.value as "png" | "jpeg")} className="h-9 border border-line-strong bg-surface px-2 text-sm text-ink"><option value="png">PNG · lossless, larger</option><option value="jpeg">JPEG · smaller, white background</option></select></div>}
+          {operation === "pdf-to-pptx" && <fieldset className="mt-4"><legend className="mb-2 text-xs font-medium text-ink">Slide image resolution</legend><div className="grid gap-2 sm:grid-cols-2">
+            <label className={`flex cursor-pointer gap-2 border p-3 ${pdfSlideEdge === 2000 ? "border-accent-border bg-accent-soft/30" : "border-line bg-surface"}`}><input type="radio" name="pdf-slide-edge" checked={pdfSlideEdge === 2000} onChange={() => setPdfSlideEdge(2000)} /><span><span className="block text-xs font-semibold text-ink">Balanced · 2,000 px</span><span className="mt-1 block text-2xs leading-relaxed text-muted">Sharper than screen size for a 16:9 slide, with a moderate deck size.</span></span></label>
+            <label className={`flex cursor-pointer gap-2 border p-3 ${pdfSlideEdge === 2800 ? "border-accent-border bg-accent-soft/30" : "border-line bg-surface"}`}><input type="radio" name="pdf-slide-edge" checked={pdfSlideEdge === 2800} onChange={() => setPdfSlideEdge(2800)} /><span><span className="block text-xs font-semibold text-ink">Maximum · 2,800 px</span><span className="mt-1 block text-2xs leading-relaxed text-muted">Closest to print: a larger deck, with each page rendered at up to 2,800 px on its longest edge.</span></span></label>
+          </div><p className="mt-2 text-2xs text-muted">Pages are still images inside slides. Text is not editable, so this is fidelity of appearance, not reconstruction.</p></fieldset>}
+          {operation === "pdf-to-images" && <div className="mt-4 grid gap-3 sm:grid-cols-2"><div><label htmlFor="document-image-format" className="mb-1.5 block text-xs font-medium text-ink">Export image format</label><select id="document-image-format" value={imageFormat} onChange={(event) => setImageFormat(event.target.value as "png" | "jpeg")} className="h-9 w-full border border-line-strong bg-surface px-2 text-sm text-ink"><option value="png">PNG · lossless, larger</option><option value="jpeg">JPEG · smaller, white background</option></select></div><div><label htmlFor="document-image-dpi" className="mb-1.5 block text-xs font-medium text-ink">Resolution</label><select id="document-image-dpi" value={imageDpi} onChange={(event) => setImageDpi(Number(event.target.value) as 96 | 150 | 200 | 300)} className="h-9 w-full border border-line-strong bg-surface px-2 text-sm text-ink"><option value={96}>96 DPI · screen</option><option value={150}>150 DPI · web / slides</option><option value={200}>200 DPI · recommended</option><option value={300}>300 DPI · print</option></select></div><p className="text-2xs text-muted sm:col-span-2">Rendering uses the page's true size: an A4 page at 200 DPI is 1654 × 2339 px. The safe per-page pixel budget can cap very large pages, and the result says so.</p></div>}
           {error && <div role="alert" className="mt-4 border border-danger-border bg-danger-soft px-3 py-2.5 text-xs leading-relaxed text-danger">{error}</div>}
           {working && <div className="mt-4 flex items-center gap-2 border border-accent-border bg-accent-soft/30 px-3 py-2.5 text-xs text-accent-hover" role="status" aria-live="polite"><LoaderCircle className="size-4 animate-spin" aria-hidden />{progress || "Processing locally…"}</div>}
           <div className="mt-4 flex flex-wrap items-center gap-2">
@@ -204,6 +222,8 @@ export function DocumentsStudio() {
             {chosenFiles.length > 0 && <span className="text-xs text-muted">Input · {formatBytes(inputBytes)}</span>}
           </div>
         </Panel>
+        <DocumentPreview operation={operation} file={file} pdfFiles={pdfFiles} images={images} disabled={working} />
+        </div>
 
         <div className="flex flex-col gap-4">
           <Panel><PanelHeader title="At a glance" /><dl className="divide-y divide-line text-xs">
@@ -223,6 +243,7 @@ export function DocumentsStudio() {
           <div><dt className="text-2xs font-medium tracking-wide text-muted uppercase">Measured savings</dt><dd className="mt-1 font-mono text-sm text-ink">{savings ? `${formatBytes(savings)} · ${formatSavingsPercent(Math.round((savings / result.sourceBytes) * 1000) / 10)}` : "None; no saving claimed"}</dd></div>
           <div><dt className="text-2xs font-medium tracking-wide text-muted uppercase">Count · time</dt><dd className="mt-1 font-mono text-sm text-ink">{result.pagesOrSlides == null ? "—" : `${result.pagesOrSlides} pages/slides`} · {(result.durationMs / 1000).toFixed(2)} s</dd></div>
         </dl>
+        {verification && <div data-testid="output-verification" className={`mt-3 flex items-start gap-2 border-t border-line pt-3 text-xs leading-relaxed ${verification.ok ? "text-ok" : "text-warn"}`}><StatusBadge tone={verification.ok ? "ok" : "warn"}>{verification.label}</StatusBadge><span className="text-muted">{verification.detail}</span></div>}
         {result.notices.length > 0 && <ul className="mt-4 flex flex-col gap-2 border-t border-line pt-3">{result.notices.map((notice, index) => <li key={`${index}-${notice}`} className="flex gap-2 text-xs leading-relaxed text-warn"><span aria-hidden>!</span><span>{notice}</span></li>)}</ul>}
       </Panel>}
       <p className="text-2xs leading-relaxed text-muted">Selecting and processing a file happens only in this browser tab. The output is generated in memory. Leaving the page clears the working session.</p>
